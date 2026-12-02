@@ -33,9 +33,15 @@ const SOURCE_DOMAINS = [
   ['linkedin.com', 'LinkedIn'],
   ['indeed.com', 'Indeed'],
   ['brightermonday.co.ug', 'BrighterMonday'],
+  ['brightermonday.co.ke', 'BrighterMonday'],
+  ['brightermonday.co.tz', 'BrighterMonday'],
+  ['brightermonday.com.gh', 'BrighterMonday'],
   ['brightermonday.com', 'BrighterMonday'],
   ['jobsuganda.com', 'Jobs Uganda'],
   ['myjobmag.com', 'MyJobMag'],
+  ['myjobmag.co.ke', 'MyJobMag'],
+  ['jobwebkenya.com', 'JobWeb Kenya'],
+  ['fuzu.com', 'Fuzu'],
   ['reliefweb.int', 'ReliefWeb'],
   ['devex.com', 'Devex'],
   ['unjobs.org', 'UN Jobs'],
@@ -444,7 +450,7 @@ export function sourceFromUrl(url) {
   for (const [domain, label] of SOURCE_DOMAINS) {
     if (raw.includes(domain)) return label;
   }
-  return 'Company site';
+  return null;
 }
 
 export function detectSource(url, text = '') {
@@ -459,7 +465,7 @@ export function detectSource(url, text = '') {
   if (/\b(whatsapp|forwarded)\b/.test(lower)) return 'WhatsApp';
   if (/\b(referral|referred|recommended by)\b/.test(lower)) return 'Referral';
   if (/\b(email|e-mail)\b/.test(lower)) return 'Email';
-  return 'Direct';
+  return url ? 'Company site' : 'Direct';
 }
 
 function pickJobUrl(urls) {
@@ -538,7 +544,7 @@ export function parseLink(url) {
     url: raw,
     role: null,
     company: null,
-    source: sourceFromUrl(raw) || 'Direct',
+    source: sourceFromUrl(raw) || (raw ? 'Company site' : 'Direct'),
     location: null,
     workMode: null
   };

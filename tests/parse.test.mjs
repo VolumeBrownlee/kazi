@@ -149,6 +149,10 @@ test('detects sources', () => {
   assert.equal(detectSource('https://www.linkedin.com/jobs/view/123'), 'LinkedIn');
   assert.equal(detectSource('https://wa.me/256700000000'), 'WhatsApp');
   assert.equal(detectSource('', 'A friend sent this on WhatsApp'), 'WhatsApp');
+  assert.equal(detectSource('https://www.brightermonday.co.ke/listings/shop-assistant'), 'BrighterMonday');
+  assert.equal(detectSource('https://jobs.fuzu.com/company/acme/job/1'), 'Fuzu');
+  assert.equal(detectSource('', 'Programme Officer on BrighterMonday'), 'BrighterMonday');
+  assert.equal(detectSource('https://careers.example.com/jobs/1'), 'Company site');
 });
 
 test('parses a link-only LinkedIn job into role and company', () => {

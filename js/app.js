@@ -20,6 +20,7 @@ import {
 } from './cv.js';
 
 import { parseJobMessage, classifyReply } from './parse.js';
+import { enrichUrls, mergeEnriched, isDuplicate, extractLinks, canonicalizeUrl, duplicateKey } from './enrich.js';
 import { aiAvailable, aiParseJob, aiSummary, aiCover } from './ai.js';
 
 import {
@@ -51,6 +52,9 @@ const ui = {
   summarySuggestion: null,
   sharedFiles: [],
   captureParse: null,
+  captureBatch: [],
+  captureAbort: null,
+  captureLinkTimer: null,
   replyAnalysis: null,
   pendingCapture: null,
   onboardStep: 1,
@@ -173,6 +177,15 @@ function toast(message, tone = 'success') {
 }
 
 function closeModal({ restoreFocus = true } = {}) {
+  if (ui.captureAbort) {
+    try { ui.captureAbort.abort(); } catch { /* ignore */ }
+    ui.captureAbort = null;
+  }
+  if (ui.captureLinkTimer) {
+    window.clearTimeout(ui.captureLinkTimer);
+    ui.captureLinkTimer = null;
+  }
+  ui.captureBatch = [];
   if (ui.confirmResolve) {
     const resolve = ui.confirmResolve;
     ui.confirmResolve = null;
@@ -2774,8 +2787,9 @@ function openCaptureModal({ tab = 'paste', text = '', files = [] } = {}) {
           <div class="data-actions" style="padding-top:0">
             <button class="btn btn-primary btn-sm" type="button" data-action="parse-capture">${icon('message')} Read this message</button>
             ${state.settings.ai ? `<button class="btn btn-outline btn-sm" type="button" data-action="parse-capture-ai">${icon('target')} Read with AI</button>` : ''}
-            <span class="tiny muted">${state.settings.ai ? 'The local read stays here. AI sends only this message.' : 'Nothing leaves your browser.'}</span>
+            <span class="tiny muted">${state.settings.ai ? 'The local read stays here. AI sends only this message; link reading sends only the links you choose.' : 'The local read stays here. Link reading sends only the links you choose.'}</span>
           </div>
+          <div id="capture-links"></div>
         </div>
 
         <div data-capture-panel="screenshot" ${tab === 'screenshot' ? '' : 'hidden'}>
@@ -2807,6 +2821,9 @@ function openCaptureModal({ tab = 'paste', text = '', files = [] } = {}) {
       <button class="btn btn-primary" type="submit" form="capture-form">${icon('check')} Save to pipeline</button>`
   });
 
+  ui.captureBatch = [];
+  syncCaptureLinks();
+
   if (text.trim()) {
     window.requestAnimationFrame(() => {
       const textarea = document.getElementById('capture-text');
@@ -2815,7 +2832,7 @@ function openCaptureModal({ tab = 'paste', text = '', files = [] } = {}) {
   }
 }
 
-function parsePreviewHTML(result, usedAI = false) {
+function parsePreviewHTML(result, mode = 'local') {
   const detected = [];
   if (result.role) detected.push(['Role', result.role]);
   if (result.company) detected.push(['Company', result.company]);
@@ -2825,12 +2842,14 @@ function parsePreviewHTML(result, usedAI = false) {
   if (result.salary) detected.push(['Salary', result.salary]);
   if (result.source) detected.push(['Source', result.source]);
   if (result.applicationEmail) detected.push(['Email', result.applicationEmail]);
+  const label = mode === 'ai' ? 'Message read with AI' : mode === 'link' ? 'Link read' : 'Message read';
+  const warnings = Array.isArray(result.warnings) ? result.warnings : [];
   return `
     <div class="parse-preview">
-      <h3>${icon('check')} ${usedAI ? 'Message read with AI' : 'Message read'}</h3>
+      <h3>${icon('check')} ${label}</h3>
       <p>${detected.length} detail${detected.length === 1 ? '' : 's'} found. Edit anything that looks wrong below.</p>
-      ${detected.length ? `<dl class="detected-grid">${detected.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
-      ${result.warnings.length ? `<div class="form-note form-note--warn" style="margin-top:9px">${icon('alert')}<span>${result.warnings.map(esc).join(' ')}</span></div>` : '<div class="form-note form-note--green" style="margin-top:9px">' + icon('check') + '<span>Role, company and deadline all found.</span></div>'}
+      ${detected.length ? `<dl class="detected-grid">${detected.map(([heading, value]) => `<div><dt>${esc(heading)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+      ${warnings.length ? `<div class="form-note form-note--warn" style="margin-top:9px">${icon('alert')}<span>${warnings.map(esc).join(' ')}</span></div>` : '<div class="form-note form-note--green" style="margin-top:9px">' + icon('check') + '<span>Role, company and deadline all found.</span></div>'}
     </div>`;
 }
 
@@ -2847,30 +2866,14 @@ function mergeAIParse(local, ai) {
   return merged;
 }
 
-async function runCaptureParse({ useAI = false } = {}) {
-  const textarea = document.getElementById('capture-text');
-  if (!textarea) return;
-  const text = textarea.value.trim();
-  if (!text) {
-    toast('Paste a message or link first.', 'error');
-    textarea.focus();
-    return;
-  }
-  let result = parseJobMessage(text);
-  let usedAI = false;
-  if (useAI) {
-    try {
-      const ai = await aiParseJob(text);
-      result = mergeAIParse(result, ai);
-      usedAI = true;
-    } catch (error) {
-      toast(`${error.message} Showing the local read instead.`, 'error');
-    }
-  }
+function applyCaptureResult(result, mode = 'local') {
   ui.captureParse = result;
+  const clear = mode === 'link';
   const set = (id, value) => {
     const input = document.getElementById(id);
-    if (input && value) input.value = value;
+    if (!input) return;
+    if (value) input.value = value;
+    else if (clear) input.value = '';
   };
   set('capture-role', result.role);
   set('capture-company', result.company);
@@ -2882,14 +2885,15 @@ async function runCaptureParse({ useAI = false } = {}) {
   set('capture-email', result.applicationEmail);
   set('capture-source', result.source);
   set('capture-description', result.description);
-  if (result.workMode) {
-    const select = document.querySelector('#capture-form select[name="workMode"]');
-    if (select) select.value = result.workMode;
+  const workMode = document.querySelector('#capture-form select[name="workMode"]');
+  if (workMode) {
+    if (result.workMode) workMode.value = result.workMode;
+    else if (clear) workMode.value = '';
   }
-  if (result.tags?.length) set('capture-tags', result.tags.join(', '));
+  set('capture-tags', result.tags?.length ? result.tags.join(', ') : '');
   const preview = document.getElementById('capture-preview');
   if (preview) {
-    preview.innerHTML = parsePreviewHTML(result, usedAI);
+    preview.innerHTML = parsePreviewHTML(result, mode);
     window.requestAnimationFrame(() => preview.scrollIntoView({ block: 'nearest' }));
   }
   const tabs = document.querySelectorAll('.capture-tabs button');
@@ -2900,6 +2904,333 @@ async function runCaptureParse({ useAI = false } = {}) {
   document.querySelectorAll('[data-capture-panel]').forEach(panel => {
     panel.hidden = panel.dataset.capturePanel !== 'paste';
   });
+}
+
+async function runCaptureParse({ useAI = false } = {}) {
+  const textarea = document.getElementById('capture-text');
+  if (!textarea) return;
+  const text = textarea.value.trim();
+  if (!text) {
+    toast('Paste a message or link first.', 'error');
+    textarea.focus();
+    return;
+  }
+  let result = parseJobMessage(text);
+  let mode = 'local';
+  if (useAI) {
+    try {
+      const ai = await aiParseJob(text);
+      result = mergeAIParse(result, ai);
+      mode = 'ai';
+    } catch (error) {
+      toast(`${error.message} Showing the local read instead.`, 'error');
+    }
+  }
+  applyCaptureResult(result, mode);
+}
+
+function hostLabel(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return String(url || '');
+  }
+}
+
+function captureLinkBadge(item) {
+  if (item.status === 'queued') return { label: 'Not read', tone: 'queued' };
+  if (item.status === 'reading') return { label: 'Reading', tone: 'reading' };
+  if (item.status === 'blocked') return { label: 'Blocked', tone: 'blocked' };
+  if (item.status === 'error') return { label: 'Needs a look', tone: 'error' };
+  const extraction = item.result?.extraction;
+  return extraction === 'jsonld' || extraction === 'opengraph' || extraction === 'html'
+    ? { label: 'From page', tone: 'page' }
+    : { label: 'From link', tone: 'link' };
+}
+
+function captureSelectedItems() {
+  return ui.captureBatch.filter(item => {
+    if (!item.selected || !item.result?.role || !item.result?.company) return false;
+    const duplicate = isDuplicate(
+      { ...item.result, url: item.result.canonicalUrl || item.canonicalUrl || item.url },
+      state.applications
+    );
+    return !duplicate.duplicate;
+  });
+}
+
+function captureLinkHTML(item) {
+  const result = item.result || {};
+  const title = item.status === 'reading'
+    ? 'Reading the public page…'
+    : item.status === 'queued'
+      ? hostLabel(item.url)
+      : result.role || hostLabel(item.url);
+  const meta = [
+    result.company,
+    result.location,
+    result.deadline ? `Deadline ${formatDate(result.deadline)}` : ''
+  ].filter(Boolean).join(' · ');
+  const badge = captureLinkBadge(item);
+  const canSelect = item.status !== 'reading' && item.status !== 'queued' && Boolean(result.role && result.company);
+  const duplicate = canSelect
+    ? isDuplicate(
+      { ...result, url: result.canonicalUrl || item.canonicalUrl || item.url },
+      state.applications,
+      ui.captureBatch
+        .filter(other => other !== item && other.status === 'done' && other.result?.role && other.result?.company)
+        .map(other => ({ ...other.result, url: other.result.canonicalUrl || other.canonicalUrl || other.url }))
+    )
+    : { duplicate: false, existing: null };
+  const warnings = Array.isArray(result.warnings) ? result.warnings.slice(0, 2) : [];
+  const selected = canSelect && item.selected && !duplicate.duplicate;
+
+  return `
+    <li class="capture-link capture-link--${badge.tone}">
+      <div class="capture-link-head">
+        <label class="check-line capture-link-check">
+          <input type="checkbox" data-capture-select="${escAttr(item.canonicalUrl)}" ${selected ? 'checked' : ''} ${canSelect && !duplicate.duplicate ? '' : 'disabled'}>
+          <span class="capture-link-title">${esc(title)}</span>
+        </label>
+        <span class="capture-link-badge capture-link-badge--${badge.tone}">${esc(badge.label)}</span>
+      </div>
+      ${meta ? `<p class="capture-link-meta">${esc(meta)}</p>` : ''}
+      ${item.error ? `<p class="capture-link-warn">${esc(item.error)}</p>` : ''}
+      ${warnings.map(warning => `<p class="capture-link-warn">${esc(warning)}</p>`).join('')}
+      ${duplicate.duplicate ? `<p class="capture-link-warn">Already in your pipeline — <a class="link-btn" href="#/jobs/${escAttr(duplicate.existing.id)}">open it</a>.</p>` : ''}
+      ${canSelect ? '' : item.status === 'done' ? '<p class="capture-link-warn">Add the role and company in the form, or open the link yourself.</p>' : ''}
+      <div class="capture-link-actions">
+        ${item.result?.role || item.result?.company ? `<button class="btn btn-ghost btn-sm" type="button" data-action="capture-link-use" data-url="${escAttr(item.canonicalUrl)}">${icon('edit')} Use in form</button>` : ''}
+        ${item.status === 'error' ? `<button class="btn btn-ghost btn-sm" type="button" data-action="capture-link-retry" data-url="${escAttr(item.canonicalUrl)}">${icon('rotate')} Retry</button>` : ''}
+        <button class="btn btn-ghost btn-sm" type="button" data-action="capture-link-remove" data-url="${escAttr(item.canonicalUrl)}">${icon('trash')} Remove</button>
+      </div>
+    </li>`;
+}
+
+function renderCaptureLinks() {
+  const target = document.getElementById('capture-links');
+  if (!target) return;
+  if (!ui.captureBatch.length) {
+    target.innerHTML = '';
+    return;
+  }
+
+  const total = ui.captureBatch.length;
+  const done = ui.captureBatch.filter(item => item.status === 'done');
+  const queued = ui.captureBatch.filter(item => item.status === 'queued' || item.status === 'error');
+  const reading = ui.captureBatch.some(item => item.status === 'reading');
+  const selected = captureSelectedItems();
+  const attachments = captureFileList().length;
+
+  target.innerHTML = `
+    <section class="capture-links" aria-labelledby="capture-links-title">
+      <div class="capture-links-head">
+        <div>
+          <h3 id="capture-links-title">${pl(total, 'link')} found</h3>
+          <p class="capture-links-note" role="status" aria-live="polite">${done.length ? `${done.length} read. ` : ''}Reading sends only these links to Kazi’s server to fetch the public page. The pages are not stored.</p>
+        </div>
+        <div class="capture-link-bulk">
+          ${queued.length ? `<button class="btn btn-outline btn-sm" type="button" data-action="enrich-links" ${reading ? 'disabled' : ''}>${icon('link')} ${reading ? 'Reading…' : 'Read links'}</button>` : ''}
+          ${selected.length ? `<button class="btn btn-primary btn-sm" type="button" data-action="capture-save-links" ${attachments ? 'disabled' : ''}>${icon('check')} Add selected (${selected.length})</button>` : ''}
+        </div>
+      </div>
+      ${attachments && done.length ? '<p class="capture-links-note">Attachments apply to one job at a time. Use the form below to save this one with its files.</p>' : ''}
+      <ul class="capture-link-list">
+        ${ui.captureBatch.map(captureLinkHTML).join('')}
+      </ul>
+    </section>`;
+}
+
+function syncCaptureLinks() {
+  const textarea = document.getElementById('capture-text');
+  if (!textarea) return;
+  const links = extractLinks(textarea.value);
+  const previous = new Map(ui.captureBatch.map(item => [item.canonicalUrl, item]));
+  ui.captureBatch = links.map(link => previous.get(link.canonicalUrl) || {
+    ...link,
+    status: 'queued',
+    result: null,
+    error: '',
+    selected: true
+  });
+  renderCaptureLinks();
+}
+
+async function runCaptureEnrich() {
+  if (navigator.onLine === false) {
+    toast('You are offline. Link reading needs a connection; the rest of Kazi still works.', 'error');
+    return;
+  }
+
+  if (ui.captureAbort) {
+    ui.captureAbort.abort();
+    for (const item of ui.captureBatch) {
+      if (item.status === 'reading') item.status = 'queued';
+    }
+  }
+  const pending = ui.captureBatch.filter(item => item.status === 'queued' || item.status === 'error');
+  if (!pending.length) return;
+
+  const controller = new AbortController();
+  ui.captureAbort = controller;
+
+  for (const item of pending) {
+    item.status = 'reading';
+    item.error = '';
+  }
+  renderCaptureLinks();
+
+  const links = pending.map(item => ({ url: item.url, canonicalUrl: item.canonicalUrl }));
+  try {
+    await enrichUrls(links, {
+      concurrency: 3,
+      signal: controller.signal,
+      onProgress: (index, result) => {
+        if (controller.signal.aborted || ui.captureAbort !== controller) return;
+        const item = ui.captureBatch.find(entry => entry.canonicalUrl === result.canonicalUrl);
+        if (!item) return;
+        if (result.ok) {
+          item.status = 'done';
+          item.result = result.data;
+          item.error = '';
+          item.selected = Boolean(result.data.role && result.data.company);
+        } else {
+          item.status = result.error === 'blocked_host' ? 'blocked' : 'error';
+          item.error = result.message || 'That link could not be read.';
+          item.result = result.fallback
+            ? {
+              ...result.fallback,
+              canonicalUrl: result.canonicalUrl,
+              inputUrl: result.url,
+              warnings: []
+            }
+            : null;
+          item.selected = Boolean(result.fallback?.role && result.fallback?.company);
+        }
+        renderCaptureLinks();
+      }
+    });
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn('Link reading failed.', error);
+  } finally {
+    if (ui.captureAbort === controller) ui.captureAbort = null;
+  }
+
+  renderCaptureLinks();
+  window.requestAnimationFrame(() => {
+    const first = document.querySelector('.capture-link--error, .capture-link--blocked, .capture-link--page, .capture-link--link');
+    first?.querySelector('input, button, a')?.focus();
+  });
+}
+
+function localForCaptureItem(local, item) {
+  if (!local) return {};
+  const localUrl = canonicalizeUrl(local.url || '');
+  const itemUrl = canonicalizeUrl(item?.url || item?.canonicalUrl || '');
+  if (localUrl && localUrl !== itemUrl) return {};
+  if (ui.captureBatch.length > 1) {
+    const localKey = duplicateKey({ company: local.company, role: local.role, location: local.location });
+    const itemKey = duplicateKey({
+      company: item?.result?.company,
+      role: item?.result?.role,
+      location: item?.result?.location
+    });
+    if (!localKey || localKey !== itemKey) return {};
+  }
+  return local;
+}
+
+function useCaptureLink(url) {
+  const item = ui.captureBatch.find(entry => entry.canonicalUrl === url);
+  if (!item?.result) return;
+  const local = parseJobMessage(document.getElementById('capture-text')?.value || '');
+  const merged = mergeEnriched(localForCaptureItem(local, item), item.result);
+  applyCaptureResult(merged, 'link');
+  document.getElementById('capture-role')?.focus();
+}
+
+function retryCaptureLink(url) {
+  const item = ui.captureBatch.find(entry => entry.canonicalUrl === url);
+  if (!item) return;
+  item.status = 'queued';
+  item.error = '';
+  item.result = null;
+  renderCaptureLinks();
+  runCaptureEnrich();
+}
+
+function removeCaptureLink(url) {
+  ui.captureBatch = ui.captureBatch.filter(item => item.canonicalUrl !== url);
+  renderCaptureLinks();
+}
+
+function saveCaptureLinks() {
+  const files = captureFileList();
+  if (files.length) {
+    toast('Attachments apply to one job at a time. Use the form below to save this one with its files.', 'error');
+    return;
+  }
+
+  const items = captureSelectedItems();
+  if (!items.length) {
+    toast('Select at least one link with a role and company.', 'error');
+    return;
+  }
+
+  const local = parseJobMessage(document.getElementById('capture-text')?.value || '');
+  const created = [];
+  const duplicates = [];
+  const missing = [];
+
+  for (const item of items) {
+    const merged = mergeEnriched(localForCaptureItem(local, item), item.result);
+    if (!merged.role || !merged.company) {
+      missing.push(item);
+      continue;
+    }
+    const candidate = {
+      role: merged.role,
+      company: merged.company,
+      location: merged.location,
+      url: merged.url || item.canonicalUrl || item.url
+    };
+    const duplicate = isDuplicate(candidate, state.applications, created);
+    if (duplicate.duplicate) {
+      duplicates.push(item);
+      continue;
+    }
+    created.push(makeApplication({
+      role: merged.role,
+      company: merged.company,
+      status: 'captured',
+      source: merged.source || 'Direct',
+      url: candidate.url,
+      applicationEmail: merged.applicationEmail || '',
+      location: merged.location || '',
+      workMode: merged.workMode || '',
+      salary: merged.salary || '',
+      deadline: merged.deadline || '',
+      deadlineTime: merged.deadlineTime || '',
+      tags: merged.tags || [],
+      jobDescription: merged.description || ''
+    }));
+  }
+
+  if (!created.length) {
+    toast(duplicates.length ? 'Those jobs are already in your pipeline.' : 'Add a role and company before saving.', 'error');
+    return;
+  }
+
+  state.applications.unshift(...created);
+  saveState(state);
+  ui.captureBatch = [];
+  closeModal({ restoreFocus: false });
+  navigate('#/jobs');
+
+  const parts = [`Added ${pl(created.length, 'job')}.`];
+  if (duplicates.length) parts.push(`${duplicates.length} duplicate${duplicates.length === 1 ? '' : 's'} skipped.`);
+  if (missing.length) parts.push(`${missing.length} need${missing.length === 1 ? 's' : ''} a role and company.`);
+  toast(parts.join(' '));
 }
 
 function editFieldsHTML(app) {
@@ -3615,6 +3946,21 @@ async function handleAction(action, element) {
       return;
     case 'parse-capture-ai':
       await withBusy(element, 'Reading…', () => runCaptureParse({ useAI: true }));
+      return;
+    case 'enrich-links':
+      await runCaptureEnrich();
+      return;
+    case 'capture-link-use':
+      useCaptureLink(element.dataset.url);
+      return;
+    case 'capture-link-retry':
+      retryCaptureLink(element.dataset.url);
+      return;
+    case 'capture-link-remove':
+      removeCaptureLink(element.dataset.url);
+      return;
+    case 'capture-save-links':
+      saveCaptureLinks();
       return;
     case 'capture-tab': {
       const tab = element.dataset.tab;
@@ -4561,6 +4907,18 @@ async function handleChange(event) {
     return;
   }
 
+  if (target.matches('[data-capture-select]')) {
+    const item = ui.captureBatch.find(entry => entry.canonicalUrl === target.dataset.captureSelect);
+    if (item) item.selected = target.checked;
+    const button = document.querySelector('[data-action="capture-save-links"]');
+    const selected = captureSelectedItems().length;
+    if (button) {
+      button.disabled = selected === 0;
+      button.innerHTML = `${icon('check')} Add selected (${selected})`;
+    }
+    return;
+  }
+
   if (target.id === 'pref-reminder-days') {
     state.settings.reminderDays = Number(target.value) || 2;
     saveState(state);
@@ -4665,6 +5023,14 @@ function handleInput(event) {
   if (!(target instanceof HTMLElement)) return;
   if (target.id === 'jobs-search') {
     applyJobFilters();
+    return;
+  }
+  if (target.id === 'capture-text') {
+    if (ui.captureLinkTimer) window.clearTimeout(ui.captureLinkTimer);
+    ui.captureLinkTimer = window.setTimeout(() => {
+      ui.captureLinkTimer = null;
+      syncCaptureLinks();
+    }, 300);
     return;
   }
   if (target.closest('#cv-editor')) scheduleCVSync();

@@ -10,13 +10,13 @@
 
 Kazi is a private, phone-first job application command centre. It captures opportunities from WhatsApp forwards, screenshots and links, then keeps deadlines, replies, interviews, offers and tailored CVs in one calm workspace.
 
-No account. No trackers. Your records stay in the browser on your device. The only server piece is an optional AI proxy, and it runs only when you enable AI and choose an AI action.
+No account. No trackers. Your records stay in the browser on your device. The server pieces are small and optional: an AI proxy that runs only when you enable AI and choose an AI action, and a stateless link reader that runs only when you press **Read links**.
 
 ---
 
 ## What it does
 
-- **Capture from anywhere.** Paste a WhatsApp message or job link, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details when the text contains them. A bare link is read from its URL where possible; Kazi flags anything missing for you to confirm. On Android, Kazi can appear in the system share sheet.
+- **Capture from anywhere.** Paste a WhatsApp message or a batch of job links, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details. **Read links** fetches the public job pages in one pass, then you choose which jobs to add. Duplicates already in the pipeline are flagged, not silently saved. On Android, Kazi can appear in the system share sheet.
 - **One honest pipeline.** Every application moves through Captured → To apply → Applied → Interviewing → Offer, with a separate closed state for rejections. List and board views, source filters and search stay in sync. Archive a role and restore it from a drawer at the bottom of the pipeline.
 - **Deadlines that speak up.** Today shows what is overdue, due now and waiting on you. The calendar collects deadlines, interviews and follow-ups, and exports to ICS for Google Calendar or your phone.
 - **Replies, decoded.** Paste an email reply and Kazi classifies the intent (interview, rejection, offer, request for information, acknowledgement), extracts dates and suggests the next step. You log it in one tap.
@@ -56,7 +56,7 @@ npm test
 
 ## Publish it
 
-Kazi is a static site plus one optional serverless function for AI. The repository root is the Vercel project root.
+Kazi is a static site plus two optional serverless functions: AI assistance and the link reader. The repository root is the Vercel project root.
 
 ```bash
 npx vercel
@@ -93,6 +93,18 @@ AI_MODEL=meta-llama/llama-3.3-70b-instruct:free
 
 Without a key, the whole app still deploys and works; the AI toggle reports that AI is not configured. The proxy rate-limits requests per IP in memory, caps input size and never logs request bodies. For a busy public deployment, put a durable rate limit in front of it.
 
+### Link reading
+
+`api/enrich.js` reads public job pages. The browser sends only the URLs you chose, at most three at a time, and the page is parsed in memory. Nothing about the page is stored, and the endpoint does not send cookies, log in, or follow links found on the page.
+
+- **What it returns:** role, company, location, work mode, salary, deadline, source and description when the page publishes them as JSON-LD `JobPosting` data or Open Graph/HTML. When a page has no structured data, Kazi falls back to the link slug and asks you to confirm the fields.
+- **Limits:** 6 seconds per page, 1.5 MB read, three redirects, HTML only. The reader is rate-limited per IP (20/minute, 200/day) and caches successful reads for an hour.
+- **Blocked by design:** private, loopback and link-local addresses; non-HTTP protocols; unusual ports; LinkedIn, Indeed, Facebook and other sites that forbid automated reading. When a site blocks the reader, Kazi keeps the link as a manual capture instead of failing the whole batch.
+- **Privacy:** the function logs only the host, status, duration, extraction type and byte count. It never logs the URL path, page content or your records. The pages are not stored.
+- **No keys:** link reading needs no API key or account. Deploying the function is enough.
+
+If you only want the local app, the static site still works; **Read links** reports that the reader is unavailable and the manual capture form stays usable.
+
 ## Install it on a phone
 
 1. Open the deployed Vercel URL in Chrome on Android or Safari on iOS.
@@ -125,6 +137,8 @@ Use the **+** button, the Capture shortcut, or share from another app. Kazi acce
 
 The parser looks for role titles, companies, deadlines, locations, emails, phone numbers and common source names. Everything is editable before saving. A screenshot is stored as an attachment; Kazi does not OCR it.
 
+When the message contains several links, Kazi lists them under the paste box. Press **Read links** to fetch the public pages, then review each card: use one in the form, retry a failed read, or remove it. Select the jobs you want and press **Add selected**. Jobs already in your pipeline are marked as duplicates. Attachments still apply to one job at a time; save that one with the form below.
+
 With AI assistance enabled, **Read with AI** sends only the pasted message to the AI endpoint and fills the same fields. The local **Read this message** button always works and sends nothing.
 
 ### Track a reply
@@ -156,9 +170,9 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v9`.
-- No network requests are made after the shell loads unless you enable AI assistance and choose an AI action. That request goes to the same origin (`/api/ai`); the server forwards the selected text to the configured provider. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
-- AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v12`.
+- No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
+- AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading is optional too: the manual form and the local parser work without it.
 
 Because data is local:
 
@@ -178,7 +192,8 @@ Because data is local:
 ```
 kazi/
 ├── index.html              app shell, navigation, SVG sprite
-├── styles.css              design system, responsive and print styles
+├── styles.css              base design system, responsive and print styles
+├── steady.css              active visual system and capture queue styles
 ├── manifest.webmanifest    PWA metadata, shortcuts, Android share target
 ├── sw.js                   offline shell, share-target POST, notifications
 ├── js/
@@ -186,15 +201,24 @@ kazi/
 │   ├── store.js            state, persistence, demo data, analytics, export
 │   ├── cv.js               CV/cover rendering and keyword tailoring
 │   ├── parse.js            job/reply/date parsing
+│   ├── url.js              URL canonicalisation and duplicate keys
+│   ├── enrich.js           link reading client, batch pool and merge rules
 │   ├── ai.js               opt-in AI client
 │   └── utils.js            dates, CSV, ICS, files, clipboard helpers
-├── api/ai.js               server-side AI proxy (no key in the browser)
-├── tests/parse.test.mjs    14 parser tests
+├── api/
+│   ├── ai.js               server-side AI proxy (no key in the browser)
+│   ├── enrich.js           stateless link reader (fetch, limits, cache)
+│   ├── _extract.js         JSON-LD/Open Graph/HTML extraction
+│   └── _url-safety.js      target validation and SSRF protections
+├── tests/
+│   ├── parse.test.mjs      parser tests
+│   ├── enrich.test.mjs     extraction and link-reader tests
+│   └── fixtures/enrich/    saved job pages for extraction tests
 ├── icons/                  app icon, favicons, social card
 ├── CONTRIBUTING.md         setup, checks and contribution rules
 ├── LICENSE                 MIT
 ├── .github/                issue forms, PR template, CI checks
-└── vercel.json             static routing, security headers, function limit
+└── vercel.json             static routing, security headers, function limits
 ```
 
 When changing precached assets, bump `CACHE_NAME` in `sw.js`. The worker is network-first and falls back to cache when the server is unavailable or returns a non-OK response, so an installed app keeps opening offline.
@@ -205,13 +229,15 @@ When changing precached assets, bump `CACHE_NAME` in `sw.js`. The worker is netw
 
 Kazi is an MVP built around one person's job search, designed so it can be used by others. See [PLAN.md](PLAN.md) for the product plan, architecture notes and the road to sync, email integration and richer capture.
 
-Near-term work:
+Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks and editable results. Next:
 
+- Phase 1: a private forwarding alias and token-keyed mailbox, plus Gmail/Outlook add-ins that send only the open message.
+- Phase 2: discovery from public APIs, ATS watchlists and forwarded job alerts.
+- Phase 3: reply status, deadlines and follow-up reminders.
+- Phase 4: optional bring-your-own AI key, with a small free quota.
 - OCR or on-device text extraction for screenshots.
-- Gmail/Outlook read-only sync with explicit consent.
 - Real-device notification scheduling and install prompts.
-- Optional encrypted backup.
-- Hosted, opt-in sync for multi-device use.
+- Optional encrypted backup and hosted, opt-in sync for multi-device use.
 
 ---
 

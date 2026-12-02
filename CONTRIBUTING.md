@@ -17,7 +17,7 @@ For anything larger than a small fix, open an issue first so we can agree on the
 Kazi is built around a few promises. A change should keep them:
 
 1. **Local-first.** Records stay in `localStorage`; attachments stay in IndexedDB. No account or server database.
-2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default.
+2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page.
 3. **No key in the browser.** AI calls go through `api/ai.js`; keys live in server environment variables.
 4. **Works offline.** The shell is precached by `sw.js`; new runtime assets need a cache version bump.
 5. **Phone first.** Test at 390px wide before desktop.
@@ -54,11 +54,18 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `js/store.js` | State, persistence, migrations, demo data, export |
 | `js/parse.js` | Pure job/reply/date parsers |
 | `js/cv.js` | CV and cover rendering, keyword tailoring |
+| `js/url.js` | URL canonicalisation and duplicate keys |
+| `js/enrich.js` | Link-reading client, batch pool and merge rules |
 | `js/ai.js` | Opt-in AI client |
 | `api/ai.js` | Server-side AI proxy |
+| `api/enrich.js` | Stateless link reader |
+| `api/_extract.js` | JSON-LD/Open Graph/HTML extraction |
+| `api/_url-safety.js` | Target validation and SSRF protections |
 | `steady.css` | Active visual system |
 | `sw.js` | Offline shell and share target |
 | `tests/parse.test.mjs` | Parser tests |
+| `tests/enrich.test.mjs` | Extraction and link-reader tests |
+| `tests/fixtures/enrich/` | Saved job pages used by the extraction tests |
 
 The README has the full project map and the data/privacy model.
 
@@ -82,6 +89,19 @@ If a rule is specific to one job board, keep it narrow and document the example 
 5. Check keyboard order, focus, labels, contrast and reduced motion.
 6. Update the README if behavior or setup changes.
 7. If you add or rename a precached file, bump `CACHE_NAME` in `sw.js`.
+
+## Link-reading changes
+
+The link reader is stateless and deliberately narrow. Keep it that way:
+
+1. **Fetch only the URL the person chose.** Do not crawl links found on the page, submit forms, send cookies, or reuse a session.
+2. **Keep the SSRF guards.** `api/_url-safety.js` rejects non-HTTP protocols, credentials in URLs, private/loopback/link-local addresses and unusual ports. Every redirect is validated again. Do not bypass DNS pinning or `autoSelectFamily`.
+3. **Keep the limits.** 6 seconds, 1.5 MB, three redirects, HTML content type only, request body under 2 KB. A new limit needs a test.
+4. **Never store page content.** The in-memory cache holds parsed fields for an hour; logs contain only host, status, duration, extraction type and byte count.
+5. **Prefer structured data.** Extraction order is JSON-LD `JobPosting`, then Open Graph/HTML, then the URL slug. A site-specific rule must be narrow and covered by a fixture.
+6. **Degrade gracefully.** A blocked or failed page returns a link fallback so the person can still capture the job by hand.
+
+Add fixtures under `tests/fixtures/enrich/` with a short comment in `tests/enrich.test.mjs` naming the real page shape. Fixtures must be public pages, stripped of personal data, and small enough to read in review. Run `npm test` and `node --check api/enrich.js api/_extract.js api/_url-safety.js js/enrich.js js/url.js`.
 
 ## AI changes
 
