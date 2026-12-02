@@ -171,7 +171,7 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v13`.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v14`.
 - No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
 - AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading is optional too: the manual form and the local parser work without it.
 

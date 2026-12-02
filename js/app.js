@@ -3015,7 +3015,7 @@ function captureLinkHTML(item) {
       ${item.match ? `<p class="capture-link-match">${icon('target')}<span>${item.match.score}% match with your CV${item.match.terms.length ? ` · ${item.match.terms.map(esc).join(', ')}` : ''}</span></p>` : ''}
       ${item.error ? `<p class="capture-link-warn">${esc(item.error)}</p>` : ''}
       ${warnings.map(warning => `<p class="capture-link-warn">${esc(warning)}</p>`).join('')}
-      ${duplicate.duplicate ? `<p class="capture-link-warn">Already in your pipeline — <a class="link-btn" href="#/jobs/${escAttr(duplicate.existing.id)}">open it</a>.</p>` : ''}
+      ${duplicate.duplicate ? `<p class="capture-link-warn">Already in your pipeline (${duplicate.by === 'url' ? 'same link' : 'same role and company'}) — <a class="link-btn" href="#/jobs/${escAttr(duplicate.existing.id)}">open it</a>.</p>` : ''}
       ${canSelect ? '' : item.status === 'done' ? '<p class="capture-link-warn">Add the role and company in the form, or open the link yourself.</p>' : ''}
       <div class="capture-link-actions">
         ${item.result?.role || item.result?.company ? `<button class="btn btn-ghost btn-sm" type="button" data-action="capture-link-use" data-url="${escAttr(item.canonicalUrl)}">${icon('edit')} Use in form</button>` : ''}
