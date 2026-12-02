@@ -16,8 +16,8 @@ For anything larger than a small fix, open an issue first so we can agree on the
 
 Kazi is built around a few promises. A change should keep them:
 
-1. **Local-first.** Records stay in `localStorage`; attachments stay in IndexedDB. No account or server database.
-2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page.
+1. **Local-first.** Records stay in `localStorage`; attachments stay in IndexedDB. There is no account. The optional token inbox holds only forwarded, labelled emails for 14 days and is not a workspace database.
+2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page. Email is pulled only when the person presses **Check email**, and only labelled messages reach the server.
 3. **No key in the browser.** AI calls go through `api/ai.js`; keys live in server environment variables.
 4. **Works offline.** The shell is precached by `sw.js`; new runtime assets need a cache version bump.
 5. **Phone first.** Test at 390px wide before desktop.
@@ -56,15 +56,22 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `js/cv.js` | CV and cover rendering, keyword tailoring |
 | `js/url.js` | URL canonicalisation and duplicate keys |
 | `js/enrich.js` | Link-reading client, batch pool and merge rules |
+| `js/inbox.js` | Token-inbox client, token creation and email text |
 | `js/ai.js` | Opt-in AI client |
 | `api/ai.js` | Server-side AI proxy |
 | `api/enrich.js` | Stateless link reader |
+| `api/inbox.js` | Token inbox endpoint and rate limits |
+| `api/_inbox.js` | Token validation, email sanitising and retention |
+| `api/_inbox-store.js` | Upstash-compatible list store and rate limits |
 | `api/_extract.js` | JSON-LD/Open Graph/HTML extraction |
 | `api/_url-safety.js` | Target validation and SSRF protections |
+| `integrations/gmail-bridge.gs` | Apps Script bridge for labelled Gmail |
+| `docs/email-bridge.html` | Public email setup and privacy notes |
 | `steady.css` | Active visual system |
 | `sw.js` | Offline shell and share target |
 | `tests/parse.test.mjs` | Parser tests |
 | `tests/enrich.test.mjs` | Extraction and link-reader tests |
+| `tests/inbox.test.mjs` | Token, email, store and client tests |
 | `tests/fixtures/enrich/` | Saved job pages used by the extraction tests |
 
 The README has the full project map and the data/privacy model.
@@ -102,6 +109,19 @@ The link reader is stateless and deliberately narrow. Keep it that way:
 6. **Degrade gracefully.** A blocked or failed page returns a link fallback so the person can still capture the job by hand.
 
 Add fixtures under `tests/fixtures/enrich/` with a short comment in `tests/enrich.test.mjs` naming the real page shape. Fixtures must be public pages, stripped of personal data, and small enough to read in review. Run `npm test` and `node --check api/enrich.js api/_extract.js api/_url-safety.js js/enrich.js js/url.js`.
+
+## Email bridge changes
+
+The token inbox is optional and deliberately small. Keep it that way:
+
+1. **Never widen access.** The Gmail bridge reads only messages carrying the chosen label. Do not add full-inbox search, `gmail.readonly`, OAuth scopes or background polling.
+2. **Keep the token a capability.** Validate the `kzi_` token, hash it with SHA-256, and use only the hash as the storage key. Never log the token; never return it from the API.
+3. **Keep the limits.** 96 KB request body, 12,000 stored characters, 20 messages, 14-day TTL, 40/hour per IP, 60/hour per token, 120 reads/hour per token. A new limit needs a test.
+4. **Sanitise before storage.** HTML is converted to text; scripts, styles, images, tracking pixels and attachments are discarded. Do not render email HTML in the app.
+5. **Do not cache mailbox responses.** `sw.js` skips `/api/` and the endpoint sends `Cache-Control: no-store`.
+6. **Fail closed and stay optional.** Without the Upstash variables the endpoint returns `503`; the local tracker must keep working.
+
+Run `npm test` and `node --check api/inbox.js api/_inbox.js api/_inbox-store.js js/inbox.js`. Test the Apps Script separately in a throwaway Google account before changing the committed script.
 
 ## AI changes
 

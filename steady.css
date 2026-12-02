@@ -2534,6 +2534,30 @@ img { max-width: 100%; }
 .switch input:focus-visible + span { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .storage-meter .progress-fill { min-width: 2px; }
 
+.inbox-token { display: inline-block; margin-top: 2px; font-family: var(--mono); letter-spacing: .02em; }
+.inbox-help { margin: 10px 0 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.inbox-help summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 0;
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  list-style: none;
+}
+.inbox-help summary::-webkit-details-marker { display: none; }
+.inbox-help summary .icon { width: 12px; height: 12px; transition: transform .18s; }
+.inbox-help[open] summary .icon { transform: rotate(180deg); }
+.inbox-steps { display: grid; gap: 6px; margin: 2px 0 10px; padding-left: 18px; font-size: 10.5px; line-height: 1.5; }
+.inbox-help code {
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--bone-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
 .settings-section.danger-zone { border-top-color: var(--danger); }
 .settings-section.danger-zone .settings-section-head h2 { color: var(--danger); }
 

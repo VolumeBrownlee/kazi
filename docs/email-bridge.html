@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Kazi email bridge — setup and privacy</title>
+  <meta name="description" content="Send only the job-alert emails you label to your private Kazi inbox. No mailbox password and no background scanning.">
+  <style>
+    :root {
+      --bone: #f3f0e6; --bone-2: #eae6da; --ink: #191914; --soft: #4c4b43;
+      --muted: #64645b; --line: #d3cfc2; --cobalt: #2337f5;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --sans: "Helvetica Neue", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bone); color: var(--ink); font: 16px/1.6 var(--sans); }
+    main { width: min(760px, calc(100% - 40px)); margin: 0 auto; padding: 40px 0 80px; }
+    a { color: var(--cobalt); text-underline-offset: 3px; }
+    .back { display: inline-block; margin-bottom: 28px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; text-decoration: none; }
+    .eyebrow { margin: 0 0 8px; color: var(--muted); font: 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0 0 14px; font-size: clamp(34px, 7vw, 56px); line-height: 1; letter-spacing: -.045em; }
+    h2 { margin: 42px 0 10px; padding-top: 18px; border-top: 1px solid var(--ink); font-size: 24px; letter-spacing: -.02em; }
+    h3 { margin: 24px 0 8px; font-size: 17px; }
+    p, li { max-width: 68ch; }
+    .lede { color: var(--soft); font-size: 18px; }
+    .note { margin: 18px 0; padding: 12px 14px; border-left: 3px solid var(--cobalt); background: var(--bone-2); font-size: 14px; }
+    code { padding: 1px 5px; border-radius: 2px; background: var(--bone-2); font-family: var(--mono); font-size: .88em; }
+    pre { overflow-x: auto; padding: 14px; border: 1px solid var(--line); background: #fbf9f2; font: 12px/1.55 var(--mono); }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+    ol, ul { padding-left: 22px; }
+    li { margin: 6px 0; }
+    .small { color: var(--muted); font-size: 13px; }
+    footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">← Kazi</a>
+  <p class="eyebrow">Optional email capture</p>
+  <h1>The Gmail bridge</h1>
+  <p class="lede">Send only the job-alert emails you label to a private Kazi inbox. No mailbox password, no OAuth token, no background scanning.</p>
+
+  <p>Kazi cannot read Gmail by itself. Instead, a short script runs in your own Google account. When you label a message <strong>Kazi</strong>, the script sends that message to your deployment’s token inbox. Kazi pulls it only when you tap <strong>Check email</strong>. Everything is still editable before it reaches your pipeline.</p>
+
+  <div class="note"><strong>What this is not:</strong> it is not a full inbox sync, it does not read unlabelled mail, and it never sends applications. The script is open source and runs under your account.</div>
+
+  <h2>Before you start</h2>
+  <ul>
+    <li>A Kazi deployment with an inbox store configured (the public deployment uses Upstash; self-hosters can set the variables below).</li>
+    <li>A Gmail or Google Workspace account.</li>
+    <li>Two minutes to create a label and a filter.</li>
+  </ul>
+
+  <h2>Set up Gmail</h2>
+  <ol>
+    <li>In Kazi, open <strong>Settings → Email capture</strong> and choose <strong>Create private inbox</strong>.</li>
+    <li>Copy the token. It begins with <code>kzi_</code> and is the only key to this inbox.</li>
+    <li>Open <a href="https://script.google.com/home/projects/create">script.google.com</a>, create a project, and paste <a href="/integrations/gmail-bridge.gs" download>gmail-bridge.gs</a>.</li>
+    <li>In the project, open <strong>Project Settings → Script Properties</strong> and add:
+      <table>
+        <tr><th>Property</th><th>Value</th></tr>
+        <tr><td><code>KAZI_URL</code></td><td>Your deployment, for example <code>https://kazi.example.com</code>. No trailing slash.</td></tr>
+        <tr><td><code>KAZI_TOKEN</code></td><td>The <code>kzi_…</code> token from Kazi.</td></tr>
+        <tr><td><code>KAZI_LABEL</code></td><td>Optional. Defaults to <code>Kazi</code>.</td></tr>
+      </table>
+    </li>
+    <li>Choose the <code>setup</code> function and run it once. Approve the Gmail permission prompt. This creates the labels and a 15-minute trigger.</li>
+    <li>In Gmail, create a filter for the alerts you want (for example, from a job board), and apply the label <strong>Kazi</strong>. Do not label your whole inbox.</li>
+    <li>In Kazi, tap <strong>Check email</strong>. The labelled messages appear in the capture screen with their links.</li>
+  </ol>
+
+  <p class="small">You can test the connection without sending mail by running <code>testConnection</code> in Apps Script. To stop everything, run <code>stopBridge</code>.</p>
+
+  <h2>What is stored</h2>
+  <ul>
+    <li>Only emails sent to your token inbox are stored: sender, subject, received time and the readable text, including links.</li>
+    <li>HTML is converted to text on the server. Scripts, styles, images and tracking pixels are discarded. Attachments are not sent or stored.</li>
+    <li>The server stores a SHA-256 hash of the token, never the token itself. The token stays in your browser and in your Apps Script properties.</li>
+    <li>Email text is capped at 12,000 characters and the inbox keeps the newest 20 messages. Everything expires after 14 days.</li>
+    <li><strong>Clear server inbox</strong> deletes the waiting messages immediately. Saved jobs in Kazi are never touched.</li>
+    <li>Kazi’s function logs the method, status, duration and item count. It does not log the token, sender, subject or body.</li>
+  </ul>
+
+  <h2>Limits and safety</h2>
+  <table>
+    <tr><th>Limit</th><th>Value</th></tr>
+    <tr><td>Message size</td><td>96 KB request; 12,000 characters stored</td></tr>
+    <tr><td>Inbox size</td><td>Newest 20 messages</td></tr>
+    <tr><td>Retention</td><td>14 days, refreshed on each new message</td></tr>
+    <tr><td>Ingest rate</td><td>40/hour per connection, 60/hour per token, 500/day across the deployment</td></tr>
+    <tr><td>Read rate</td><td>120 checks/hour per token</td></tr>
+  </table>
+  <p>The token is a password. Anyone who has it can add to or read the inbox until it is replaced. If it leaks, use <strong>Replace token</strong> in Kazi and update the Apps Script property. The old token’s messages expire within 14 days. A JSON backup includes the token and the seen-message list, so treat backups as passwords too.</p>
+
+  <h2>Self-hosting</h2>
+  <p>The inbox needs a Redis-compatible REST endpoint. Upstash’s free tier is enough for personal use. Set either the Kazi-specific names or the standard Upstash names:</p>
+  <pre>KAZI_INBOX_REST_URL=https://your-database.upstash.io
+KAZI_INBOX_REST_TOKEN=…
+# or
+UPSTASH_REDIS_REST_URL=…
+UPSTASH_REDIS_REST_TOKEN=…
+# or Vercel’s older names
+KV_REST_API_URL=…
+KV_REST_API_TOKEN=…</pre>
+  <p>Without these variables, the endpoint returns <code>503 inbox_not_configured</code> and the rest of Kazi keeps working. The mailbox is optional by design.</p>
+
+  <h2>Outlook</h2>
+  <p>There is no direct Outlook bridge yet. Outlook users can forward job alerts to a Gmail account that runs the bridge, or wait for the forwarding-alias phase. Kazi does not ask for an Outlook password.</p>
+
+  <h2>Troubleshooting</h2>
+  <h3>“That inbox token is not valid”</h3>
+  <p>Copy the token again from Settings, update <code>KAZI_TOKEN</code>, and rerun <code>testConnection</code>. Tokens contain 43 characters after <code>kzi_</code>.</p>
+  <h3>Nothing arrives</h3>
+  <p>Check that the Gmail filter applies the <strong>Kazi</strong> label, the message is newer than 14 days, and the thread does not already have <strong>Kazi/Sent</strong>. Run <code>sendLabeledMail</code> manually to see the log.</p>
+  <h3>“Email capture is not configured”</h3>
+  <p>The deployment has no <code>KAZI_INBOX_REST_URL</code> and token. Add the Upstash variables and redeploy.</p>
+
+  <footer>
+    Kazi is open source under the MIT licence. The bridge script is at <a href="/integrations/gmail-bridge.gs">/integrations/gmail-bridge.gs</a>. Read it before you run it.
+  </footer>
+</main>
+</body>
+</html>

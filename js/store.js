@@ -90,7 +90,10 @@ export function defaultState() {
       reminderDays: 1,
       defaultView: 'list',
       hideDemoBanner: false,
-      ai: false
+      ai: false,
+      inboxToken: '',
+      inboxSeen: [],
+      inboxCheckedAt: ''
     }
   };
 }
@@ -241,6 +244,14 @@ export function loadState() {
     merged.cvs = Array.isArray(parsed.cvs) ? parsed.cvs.map(normaliseCV) : [];
     merged.covers = Array.isArray(parsed.covers) ? parsed.covers.map(ensureCover) : [];
     merged.settings = { ...base.settings, ...(parsed.settings || {}) };
+    const inboxToken = String(merged.settings.inboxToken || '');
+    merged.settings.inboxToken = /^kzi_[A-Za-z0-9_-]{43}$/.test(inboxToken) ? inboxToken : '';
+    merged.settings.inboxSeen = Array.isArray(merged.settings.inboxSeen)
+      ? merged.settings.inboxSeen.filter(item => typeof item === 'string').slice(-300)
+      : [];
+    merged.settings.inboxCheckedAt = typeof merged.settings.inboxCheckedAt === 'string'
+      ? merged.settings.inboxCheckedAt
+      : '';
     merged.meta = { ...base.meta, ...(parsed.meta || {}) };
     return merged;
   } catch (error) {

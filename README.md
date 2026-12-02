@@ -10,13 +10,14 @@
 
 Kazi is a private, phone-first job application command centre. It captures opportunities from WhatsApp forwards, screenshots and links, then keeps deadlines, replies, interviews, offers and tailored CVs in one calm workspace.
 
-No account. No trackers. Your records stay in the browser on your device. The server pieces are small and optional: an AI proxy that runs only when you enable AI and choose an AI action, and a stateless link reader that runs only when you press **Read links**.
+No account. No trackers. Your records stay in the browser on your device. The server pieces are small and optional: an AI proxy that runs only when you enable AI and choose an AI action, a stateless link reader that runs only when you press **Read links**, and a token inbox that holds only the emails you forward through your own Gmail bridge.
 
 ---
 
 ## What it does
 
 - **Capture from anywhere.** Paste a WhatsApp message or a batch of job links, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details. **Read links** fetches the public job pages in one pass, then you choose which jobs to add. Each job shows a local match reason from your CV and the advert keywords; duplicates already in the pipeline are flagged, not silently saved. On Android, Kazi can appear in the system share sheet.
+- **Email capture without OAuth.** Optional. Create a private token, run a short open-source Apps Script in your own Gmail, and label only the job alerts you want. Kazi pulls those labelled messages when you tap **Check email**, then parses their text and links. No mailbox password, no full-inbox access and no background scanning.
 - **One honest pipeline.** Every application moves through Captured → To apply → Applied → Interviewing → Offer, with a separate closed state for rejections. List and board views, source filters and search stay in sync. Archive a role and restore it from a drawer at the bottom of the pipeline.
 - **Deadlines that speak up.** Today shows what is overdue, due now and waiting on you. The calendar collects deadlines, interviews and follow-ups, and exports to ICS for Google Calendar or your phone.
 - **Replies, decoded.** Paste an email reply and Kazi classifies the intent (interview, rejection, offer, request for information, acknowledgement), extracts dates and suggests the next step. You log it in one tap.
@@ -56,7 +57,7 @@ npm test
 
 ## Publish it
 
-Kazi is a static site plus two optional serverless functions: AI assistance and the link reader. The repository root is the Vercel project root.
+Kazi is a static site plus optional serverless helpers: AI assistance, the link reader and the token inbox. The core tracker works without any of them. The repository root is the Vercel project root.
 
 ```bash
 npx vercel
@@ -105,6 +106,26 @@ Without a key, the whole app still deploys and works; the AI toggle reports that
 - **No keys:** link reading needs no API key or account. Deploying the function is enough.
 
 If you only want the local app, the static site still works; **Read links** reports that the reader is unavailable and the manual capture form stays usable.
+
+### Email capture
+
+The optional token inbox lets you forward job-alert emails without giving Kazi access to your mailbox. A script you run in your own Google account watches one Gmail label and sends only those messages to `/api/inbox`. Kazi pulls them when you press **Check email** and opens the capture screen with their text and links; nothing is checked in the background.
+
+1. Create a free [Upstash Redis](https://upstash.com) database through the Vercel Marketplace, or use another Redis-compatible REST endpoint.
+2. Add `KAZI_INBOX_REST_URL` and `KAZI_INBOX_REST_TOKEN` to the Vercel project, then redeploy. The standard `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` and legacy `KV_REST_API_URL` / `KV_REST_API_TOKEN` names also work.
+3. In Kazi, open **Settings → Email capture → Create private inbox** and copy the token.
+4. Follow the [Gmail bridge setup](docs/email-bridge.html) or paste [`integrations/gmail-bridge.gs`](integrations/gmail-bridge.gs) into [script.google.com](https://script.google.com/home/projects/create).
+5. Label the alerts you want with **Kazi** in Gmail, then tap **Check email** in Kazi.
+
+What the server keeps:
+
+- Only messages sent through your token: sender, subject, received time, plain text and links.
+- The token itself is never stored; the Redis key is a SHA-256 hash. Each mailbox expires after 14 days and keeps the newest 20 messages.
+- HTML is converted to text and stripped of scripts, styles, images and tracking pixels; attachments are ignored. Request bodies are capped at 96 KB and stored text at 12,000 characters.
+- Logs contain the method, status, duration and item count — never the token, sender, subject or body.
+- **Clear server inbox** deletes waiting messages immediately. Jobs already saved in Kazi are untouched.
+
+The token is a password. Anyone who has it can add to or read that inbox. Use **Replace token** if it leaks, then update the Apps Script property. A JSON backup includes the token, so treat backups like passwords too. Without the Upstash variables the endpoint returns `503 inbox_not_configured` and the rest of Kazi keeps working.
 
 ## Install it on a phone
 
@@ -171,9 +192,9 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v14`.
-- No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
-- AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading is optional too: the manual form and the local parser work without it.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v16`. API responses are never cached.
+- No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider; **Check email** reads `/api/inbox`. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
+- AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading and email capture are optional too: the manual form and the local parser work without either.
 
 Because data is local:
 
@@ -182,7 +203,8 @@ Because data is local:
 - Browser storage can be evicted under extreme storage pressure. Install the PWA and keep periodic backups.
 - Backups are not encrypted. Treat the JSON file as sensitive.
 - Notifications require browser permission and work best from an installed PWA. Kazi sends at most one reminder per day.
-- Email integration is paste-first in this version. Gmail/Outlook OAuth is deliberately out of scope for the local-only MVP.
+- Email is paste-first in this version. The optional Gmail bridge sends only messages you label; full Gmail/Outlook OAuth is deliberately out of scope.
+- Emails waiting in the token inbox expire after 14 days. Anyone with the token can read that inbox, so treat it like a password.
 - The share target is Android/Chromium only.
 - Screenshots are attached, not transcribed.
 
@@ -204,16 +226,25 @@ kazi/
 │   ├── parse.js            job/reply/date parsing
 │   ├── url.js              URL canonicalisation and duplicate keys
 │   ├── enrich.js           link reading client, batch pool and merge rules
+│   ├── inbox.js            token-inbox client, token generation and email text
 │   ├── ai.js               opt-in AI client
 │   └── utils.js            dates, CSV, ICS, files, clipboard helpers
 ├── api/
 │   ├── ai.js               server-side AI proxy (no key in the browser)
 │   ├── enrich.js           stateless link reader (fetch, limits, cache)
+│   ├── inbox.js            token inbox endpoint (GET/POST/DELETE)
+│   ├── _inbox.js           token, email sanitising and retention rules
+│   ├── _inbox-store.js     Upstash-compatible list store and rate limits
 │   ├── _extract.js         JSON-LD/Open Graph/HTML extraction
 │   └── _url-safety.js      target validation and SSRF protections
+├── integrations/
+│   └── gmail-bridge.gs     Apps Script bridge; sends only labelled Gmail
+├── docs/
+│   └── email-bridge.html   email bridge setup and privacy notes
 ├── tests/
 │   ├── parse.test.mjs      parser tests
 │   ├── enrich.test.mjs     extraction and link-reader tests
+│   ├── inbox.test.mjs      token, email, store and client tests
 │   └── fixtures/enrich/    saved job pages for extraction tests
 ├── icons/                  app icon, favicons, social card
 ├── CONTRIBUTING.md         setup, checks and contribution rules
@@ -230,12 +261,12 @@ When changing precached assets, bump `CACHE_NAME` in `sw.js`. The worker is netw
 
 Kazi is an MVP built around one person's job search, designed so it can be used by others. See [PLAN.md](PLAN.md) for the product plan, architecture notes and the road to sync, email integration and richer capture.
 
-Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks, local CV match reasons and editable results. Next:
+Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks, local CV match reasons and editable results. Phase 1a adds the optional token inbox and Gmail bridge. Next:
 
-- Phase 1: a private forwarding alias and token-keyed mailbox, plus Gmail/Outlook add-ins that send only the open message.
 - Phase 2: discovery from public APIs, ATS watchlists and forwarded job alerts.
 - Phase 3: reply status, deadlines and follow-up reminders.
 - Phase 4: optional bring-your-own AI key, with a small free quota.
+- Outlook bridge or an optional forwarding alias.
 - OCR or on-device text extraction for screenshots.
 - Real-device notification scheduling and install prompts.
 - Optional encrypted backup and hosted, opt-in sync for multi-device use.
@@ -255,7 +286,7 @@ Kazi is public and MIT-licensed. Anyone can:
 
 1. Fork [VolumeBrownlee/kazi](https://github.com/VolumeBrownlee/kazi).
 2. Import the fork at [vercel.com/new](https://vercel.com/new). Leave the **Root Directory** as the repository root and the framework preset as **Other**.
-3. Deploy. There is no build command, no database and no account system.
+3. Deploy. There is no build command and no account system. The core app needs no database; the optional email inbox uses Upstash when you configure it.
 
 AI is optional. Without `AI_API_KEY`, the deployment still works and uses the local parsers and generators. To enable AI, add the variables described in [Publish it](#publish-it), then redeploy.
 

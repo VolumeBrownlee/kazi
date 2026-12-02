@@ -21,6 +21,10 @@ import {
 
 import { parseJobMessage, classifyReply } from './parse.js';
 import { enrichUrls, mergeEnriched, isDuplicate, extractLinks, canonicalizeUrl, duplicateKey } from './enrich.js';
+import {
+  generateInboxToken, maskInboxToken, pullInbox, clearInbox,
+  emailTextForCapture, unseenInboxItems, mergeSeenIds
+} from './inbox.js';
 import { aiAvailable, aiParseJob, aiSummary, aiCover } from './ai.js';
 
 import {
@@ -2518,11 +2522,53 @@ function notificationState() {
   return { label: 'Not enabled', enabled: false };
 }
 
+async function checkInbox({ all = false } = {}) {
+  const token = state.settings.inboxToken;
+  if (!token) {
+    toast('Create an inbox token first.', 'error');
+    return;
+  }
+  if (navigator.onLine === false) {
+    toast('You are offline. Checking email needs a connection; the rest of Kazi still works.', 'error');
+    return;
+  }
+
+  const result = await pullInbox(token);
+  if (!result.ok) {
+    const message = result.error === 'invalid_token'
+      ? 'That inbox token is not valid. Replace it in Settings.'
+      : result.message;
+    toast(message || 'The email inbox could not be reached.', 'error');
+    return;
+  }
+
+  const items = result.items || [];
+  const fresh = all ? items : unseenInboxItems(items, state.settings.inboxSeen);
+  if (!fresh.length) {
+    state.settings.inboxCheckedAt = nowISO();
+    saveState(state);
+    renderRoute({ scroll: false });
+    toast(items.length ? 'No new email since your last check.' : 'Your email inbox is empty.');
+    return;
+  }
+
+  state.settings.inboxSeen = mergeSeenIds(state.settings.inboxSeen, fresh);
+  state.settings.inboxCheckedAt = nowISO();
+  saveState(state);
+
+  const text = emailTextForCapture(fresh);
+  const links = extractLinks(text).length;
+  renderRoute({ scroll: false });
+  openCaptureModal({ tab: 'paste', text, autoParse: fresh.length === 1 });
+  toast(`${pl(fresh.length, 'email')} loaded. ${links ? `${pl(links, 'link')} found — read them below.` : 'No links found; check the text below.'}`);
+}
+
 function viewSettings() {
   const completeness = profileCompleteness(state.profile);
   const bytes = storageSize();
   const notifications = notificationState();
   const demoCount = state.applications.filter(app => app.isDemo).length;
+  const inboxToken = state.settings.inboxToken;
 
   return `
     <div class="page">
@@ -2564,6 +2610,48 @@ function viewSettings() {
                 <label class="switch"><input type="checkbox" id="pref-ai" ${state.settings.ai ? 'checked' : ''} aria-label="Enable AI assistance"><span></span></label>
               </div>
               <p class="tiny muted" style="padding-top:10px">AI needs a key configured on the hosted app. Every other feature keeps working without it.</p>
+            </div>
+          </section>
+
+          <section class="card settings-section">
+            <div class="settings-section-head"><h2>Email capture</h2><p>Forward only the job alerts you choose. No inbox password, no background access.</p></div>
+            <div class="settings-body">
+              ${inboxToken ? `
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <strong>Private inbox</strong>
+                    <span class="inbox-token">${esc(maskInboxToken(inboxToken))}</span>
+                    <span>Last checked ${state.settings.inboxCheckedAt ? esc(relativeTime(state.settings.inboxCheckedAt)) : 'never'}. Emails expire after 14 days.</span>
+                  </div>
+                  <div class="data-actions" style="padding:0">
+                    <button class="btn btn-outline btn-sm" type="button" data-action="inbox-copy">${icon('copy')} Copy token</button>
+                    <button class="btn btn-primary btn-sm" type="button" data-action="inbox-check">${icon('mail')} Check email</button>
+                  </div>
+                </div>
+                <p class="small muted" style="padding-top:10px">Kazi keeps the sender, subject and plain text of labelled emails for up to 14 days, then deletes them. Nothing is checked in the background.</p>
+                <details class="inbox-help">
+                  <summary>${icon('chevron-down')} Set up the Gmail bridge</summary>
+                  <ol class="inbox-steps">
+                    <li>Download <a class="text-link" href="/integrations/gmail-bridge.gs" download>gmail-bridge.gs</a> and paste it into a new project at <a class="text-link" href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">script.google.com</a>.</li>
+                    <li>In Project Settings → Script Properties, add <code>KAZI_URL</code> (this site’s address) and <code>KAZI_TOKEN</code> (the token above).</li>
+                    <li>Run <code>setup</code> once, approve Gmail access, then label the job-alert emails you want with <strong>Kazi</strong>.</li>
+                    <li>The script checks every 15 minutes and sends only those labelled emails. Tap <strong>Check email</strong> here to pull them in.</li>
+                  </ol>
+                  <p class="tiny muted">The token is a password. Anyone who has it can add to or read this inbox. Replace it if it leaks.</p>
+                  <p class="tiny muted"><a class="text-link" href="/docs/email-bridge.html" target="_blank" rel="noopener noreferrer">Full setup and privacy notes</a></p>
+                </details>
+                <div class="data-actions">
+                  <button class="btn btn-ghost btn-sm" type="button" data-action="inbox-history">${icon('rotate')} Load all recent</button>
+                  <button class="btn btn-ghost btn-sm" type="button" data-action="inbox-clear">${icon('trash')} Clear server inbox</button>
+                  <button class="btn btn-ghost btn-sm" type="button" data-action="inbox-reset">${icon('rotate')} Replace token</button>
+                </div>
+              ` : `
+                <p class="small muted">Create a private token, then run a short script in your own Gmail. The script sends only messages you label <strong>Kazi</strong>; Kazi never gets your password or scans your mailbox.</p>
+                <div class="data-actions" style="padding-top:12px">
+                  <button class="btn btn-primary btn-sm" type="button" data-action="inbox-create">${icon('inbox')} Create private inbox</button>
+                </div>
+                <p class="tiny muted" style="padding-top:9px">Free and optional. Nothing is sent until you set it up, and the rest of Kazi works without it.</p>
+              `}
             </div>
           </section>
 
@@ -2762,7 +2850,7 @@ function captureFieldsHTML() {
     </details>`;
 }
 
-function openCaptureModal({ tab = 'paste', text = '', files = [] } = {}) {
+function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = true } = {}) {
   ui.sharedFiles = files;
   const sharedNames = files.map(file => file.name).join(', ');
   openModal({
@@ -2824,7 +2912,7 @@ function openCaptureModal({ tab = 'paste', text = '', files = [] } = {}) {
   ui.captureBatch = [];
   syncCaptureLinks();
 
-  if (text.trim()) {
+  if (autoParse && text.trim()) {
     window.requestAnimationFrame(() => {
       const textarea = document.getElementById('capture-text');
       if (textarea && textarea.value.trim().length > 10) runCaptureParse();
@@ -4447,6 +4535,80 @@ async function handleAction(action, element) {
     case 'enable-notifications':
       await enableNotifications();
       return;
+    case 'inbox-create': {
+      try {
+        state.settings.inboxToken = generateInboxToken();
+        state.settings.inboxSeen = [];
+        state.settings.inboxCheckedAt = '';
+        saveState(state);
+        renderRoute({ scroll: false });
+        toast('Private inbox created. Copy the token into the Gmail script.');
+      } catch {
+        toast('This browser could not create a secure inbox token.', 'error');
+      }
+      return;
+    }
+    case 'inbox-copy': {
+      if (!state.settings.inboxToken) {
+        toast('Create an inbox token first.', 'error');
+        return;
+      }
+      try {
+        await copyText(state.settings.inboxToken);
+        toast('Inbox token copied. Treat it like a password.');
+      } catch {
+        toast('Copy failed. Open Kazi on a secure connection and try again.', 'error');
+      }
+      return;
+    }
+    case 'inbox-check':
+      await withBusy(element, 'Checking…', () => checkInbox());
+      return;
+    case 'inbox-history':
+      await withBusy(element, 'Loading…', () => checkInbox({ all: true }));
+      return;
+    case 'inbox-clear': {
+      const ok = await askConfirm({
+        title: 'Clear the server inbox?',
+        text: 'Emails waiting on the server will be deleted. Jobs already saved in Kazi are not affected.',
+        confirmLabel: 'Clear inbox',
+        danger: true
+      });
+      if (!ok) return;
+      const result = await clearInbox(state.settings.inboxToken);
+      if (!result.ok) {
+        toast(result.message || 'The inbox could not be cleared.', 'error');
+        return;
+      }
+      state.settings.inboxSeen = [];
+      state.settings.inboxCheckedAt = '';
+      saveState(state);
+      renderRoute({ scroll: false });
+      toast(`Server inbox cleared${result.cleared ? ` (${pl(result.cleared, 'email')})` : ''}.`);
+      return;
+    }
+    case 'inbox-reset': {
+      const ok = await askConfirm({
+        title: 'Replace the inbox token?',
+        text: 'The old token stops being useful to you, and any emails still on the server expire within 14 days. Update the token in your Gmail script afterwards.',
+        confirmLabel: 'Replace token',
+        danger: true
+      });
+      if (!ok) return;
+      const previous = state.settings.inboxToken;
+      if (previous) clearInbox(previous).catch(() => {});
+      try {
+        state.settings.inboxToken = generateInboxToken();
+        state.settings.inboxSeen = [];
+        state.settings.inboxCheckedAt = '';
+        saveState(state);
+        renderRoute({ scroll: false });
+        toast('New inbox token created. Update KAZI_TOKEN in your Gmail script.');
+      } catch {
+        toast('This browser could not create a secure inbox token.', 'error');
+      }
+      return;
+    }
     case 'reset-workspace': {
       const ok = await askConfirm({
         title: 'Erase this workspace?',

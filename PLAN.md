@@ -19,7 +19,7 @@ Existing trackers cover fragments. A general-purpose spreadsheet can hold anythi
 2. **Capture must be cheap.** If saving a job takes more than a few seconds, it will not happen. Paste or share, confirm, done.
 3. **The app should tell you what needs you.** A list of applications is storage. Deadlines, stale applications and unanswered replies are the product.
 4. **No black boxes.** Tailoring shows matched and missing keywords. Reply classification shows why it reached its conclusion and lets you correct it.
-5. **Local-first, no lock-in.** The MVP has no account, backend or analytics. Backups are readable JSON with attachments, and CSV is available for escape.
+5. **Local-first, no lock-in.** There is no account or analytics. Server helpers are optional and run only when the user chooses an action. Backups are readable JSON with attachments, and CSV is available for escape.
 6. **Calm, not gamified.** No streak pressure, confetti or red badges for their own sake. The interface should reduce anxiety, not manufacture it.
 7. **Zero dependencies.** Static HTML, CSS and ES modules. No build step, no supply chain, no CDN. It should still open in five years.
 
@@ -30,6 +30,7 @@ Existing trackers cover fragments. A general-purpose spreadsheet can hold anythi
 - Attach screenshots, PDFs and documents.
 - Parse role, company, location, deadline, source, contact email/phone and notes.
 - Android share target (multipart POST) stores the payload and opens Kazi's capture flow.
+- Optional Gmail bridge: label job alerts, run a short Apps Script in your own account, and pull only those messages on demand.
 - Manual capture remains the fallback everywhere.
 
 ### Pipeline
@@ -66,7 +67,7 @@ Existing trackers cover fragments. A general-purpose spreadsheet can hold anythi
 - Responsive layouts down to 320 px.
 - Print styles for CVs and cover letters.
 - localStorage for state, IndexedDB for attachments.
-- No account, no network calls after load.
+- No account. Network calls happen only on an explicit action: AI, link reading or email check.
 
 ## 4. Architecture
 
@@ -77,8 +78,15 @@ index.html ── styles.css
             ├── js/store.js  state schema, persistence, demo, analytics, export
             ├── js/cv.js     CV/cover model, rendering, tailoring
             ├── js/parse.js  job/reply/date parsing (pure functions)
+            ├── js/inbox.js  token-inbox client
             └── js/utils.js  dates, CSV, ICS, files, clipboard
      sw.js  offline cache, share-target POST, notification clicks
+
+Optional serverless helpers:
+     api/enrich.js  stateless link reader
+     api/inbox.js   token inbox (Upstash REST)
+     api/ai.js      opt-in AI proxy
+     integrations/gmail-bridge.gs  user-owned Gmail bridge
 ```
 
 ### State
@@ -88,20 +96,20 @@ Single versioned object in `localStorage` under `kazi.state.v1`:
 - `profile`: identity, summary, skills, experience, education, projects.
 - `applications[]`: role, company, status, dates, source, description, notes, contacts, timeline, documents, intent, archived flag.
 - `cvs[]`, `covers[]`: editable documents with job linkage and timestamps.
-- `settings`: reminders, default view, demo banner.
+- `settings`: reminders, default view, demo banner, inbox token and seen message ids.
 - Derived data (attention items, analytics, calendar events, contacts) is computed from state rather than stored twice.
 
 ### Files
 IndexedDB `kazi-files` holds attachment blobs by id. JSON backups serialise them to data URLs. `kazi-shared` holds the most recent Android share payload until the app consumes it.
 
 ### Offline
-The worker precaches the shell and uses network-first for same-origin GETs, falling back to cache on network failure, non-OK responses or offline navigation. `CACHE_NAME` must be bumped when precached assets change. Share-target POSTs are handled in the worker and redirected to the app.
+The worker precaches the shell and uses network-first for same-origin GETs, falling back to cache on network failure, non-OK responses or offline navigation. API responses, including the private inbox, are never cached. `CACHE_NAME` must be bumped when precached assets change. Share-target POSTs are handled in the worker and redirected to the app.
 
 ### Parsing
 `parse.js` is pure and covered by tests. It avoids network services and language models, which keeps the app offline and private. Parsing is heuristic and always editable.
 
 ### Privacy
-No third-party scripts, fonts, analytics or external requests. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
+No third-party scripts, fonts, analytics or external requests. The token inbox stores only labelled emails, keyed by a hash of the token, for at most 14 days; it is not a general mailbox. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
 
 ## 5. Roadmap
 
@@ -121,13 +129,14 @@ No third-party scripts, fonts, analytics or external requests. Backups are unenc
 - **Encrypted backup.** Optional passphrase encryption for the JSON export.
 - **Accessibility and i18n pass.** Language selection, RTL support, translated parser terms.
 
-### 0.3 — Email and calendar integration
-- Gmail and Outlook read-only OAuth, with explicit consent and a local token store.
+### 0.3 — Email capture and calendar
+- **Phase 1a — delivered.** Token inbox plus a Gmail Apps Script bridge: the person labels job alerts, the script sends only those messages, and Kazi pulls them on demand. No OAuth review, no mailbox password and no background polling.
+- Outlook bridge or an optional forwarding alias for people who do not use Gmail.
 - Match replies to applications by sender domain and subject, with a review queue.
 - Calendar two-way sync or at least subscription feeds.
 - Provider-specific parsing for common ATS emails.
 
-This phase breaks the strict "no network" property. It should be opt-in and clearly separated from the local-only core.
+Email capture is opt-in and clearly separated from the local-only core. The token inbox stores only forwarded messages, expires them after 14 days and never receives full mailbox access.
 
 ### 0.4 — Multi-device
 - Optional hosted account and end-to-end encrypted sync.
@@ -150,7 +159,7 @@ This phase breaks the strict "no network" property. It should be opt-in and clea
 | Heuristic parsing misfires | Always show an editable form; never save silently without review. |
 | Notification permission denied or unreliable | Daily reminder is optional; Today and calendar remain the source of truth. |
 | Data trapped on one device | JSON backup/restore now; encrypted sync later. |
-| Email APIs are restrictive and privacy-sensitive | Keep paste-first default; opt-in OAuth with least privilege. |
+| Email APIs are restrictive and privacy-sensitive | Keep paste-first default; the optional bridge sends only labelled messages, never full mailbox access. |
 | Scope creep into a full ATS | Stay focused on one job seeker's next action, not recruiter workflows. |
 
 ## 7. Success measures

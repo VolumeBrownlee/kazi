@@ -1,7 +1,7 @@
 /* Kazi service worker — offline shell, app icons and Android share target.
    Everything stays on the device; this worker never calls an external API. */
 
-const CACHE_NAME = 'kazi-shell-v14';
+const CACHE_NAME = 'kazi-shell-v16';
 const APP_SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const APP_SHELL = [
   './js/utils.js',
   './js/url.js',
   './js/enrich.js',
+  './js/inbox.js',
   './js/ai.js',
   './icons/favicon-64.png',
   './icons/icon.svg',
@@ -57,6 +58,10 @@ self.addEventListener('fetch', event => {
   }
 
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  // API responses can contain private mailbox content. Never put them in the
+  // offline shell, even when a GET succeeds.
+  if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(request));
