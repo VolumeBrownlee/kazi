@@ -15,6 +15,7 @@ export const config = { maxDuration: 10 };
 
 const MAX_BODY = 96 * 1024;
 const RATE = {
+  requestsDay: 5000,
   globalDay: 500,
   ipHour: 40,
   writeHour: 60,
@@ -147,13 +148,16 @@ export function createInboxHandler(inboxStore, { logger = console, now = () => n
         throw new InboxError('inbox_not_configured', 503, 'Email capture is not configured on this deployment.');
       }
 
+      const day = now().toISOString().slice(0, 10);
+      await limit(inboxRateKey('requests', day), RATE.requestsDay, 172_800,
+        'The shared inbox is busy. Try again tomorrow.');
+
       if (method === 'POST') {
         const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
         if (type && type !== 'application/json') {
           throw new InboxError('unsupported_content_type', 415, 'Send the email as JSON.');
         }
 
-        const day = now().toISOString().slice(0, 10);
         await limit(inboxRateKey('global', day), RATE.globalDay, 172_800,
           'The shared inbox is at its daily limit. Try again tomorrow.');
         await limit(inboxRateKey('ip', ipHash(clientIP(req))), RATE.ipHour, 3600,

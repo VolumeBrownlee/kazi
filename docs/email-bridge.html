@@ -92,6 +92,7 @@
     <tr><td>Retention</td><td>14 days, refreshed on each new message</td></tr>
     <tr><td>Ingest rate</td><td>40/hour per connection, 60/hour per token, 500/day across the deployment</td></tr>
     <tr><td>Read rate</td><td>120 checks/hour per token</td></tr>
+    <tr><td>All requests</td><td>5,000/day across the deployment</td></tr>
   </table>
   <p>The token is a password. Anyone who has it can add to or read the inbox until it is replaced. If it leaks, use <strong>Replace token</strong> in Kazi and update the Apps Script property. The old token’s messages expire within 14 days. A JSON backup includes the token and the seen-message list, so treat backups as passwords too.</p>
 
