@@ -16,7 +16,7 @@ No account. No trackers. Your records stay in the browser on your device. The se
 
 ## What it does
 
-- **Capture from anywhere.** Paste a WhatsApp message or a batch of job links, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details. **Read links** fetches the public job pages in one pass, then you choose which jobs to add. Duplicates already in the pipeline are flagged, not silently saved. On Android, Kazi can appear in the system share sheet.
+- **Capture from anywhere.** Paste a WhatsApp message or a batch of job links, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details. **Read links** fetches the public job pages in one pass, then you choose which jobs to add. Each job shows a local match reason from your CV and the advert keywords; duplicates already in the pipeline are flagged, not silently saved. On Android, Kazi can appear in the system share sheet.
 - **One honest pipeline.** Every application moves through Captured → To apply → Applied → Interviewing → Offer, with a separate closed state for rejections. List and board views, source filters and search stay in sync. Archive a role and restore it from a drawer at the bottom of the pipeline.
 - **Deadlines that speak up.** Today shows what is overdue, due now and waiting on you. The calendar collects deadlines, interviews and follow-ups, and exports to ICS for Google Calendar or your phone.
 - **Replies, decoded.** Paste an email reply and Kazi classifies the intent (interview, rejection, offer, request for information, acknowledgement), extracts dates and suggests the next step. You log it in one tap.
@@ -100,6 +100,7 @@ Without a key, the whole app still deploys and works; the AI toggle reports that
 - **What it returns:** role, company, location, work mode, salary, deadline, source and description when the page publishes them as JSON-LD `JobPosting` data or Open Graph/HTML. When a page has no structured data, Kazi falls back to the link slug and asks you to confirm the fields.
 - **Limits:** 6 seconds per page, 1.5 MB read, three redirects, HTML only. The reader is rate-limited per IP (20/minute, 200/day) and caches successful reads for an hour.
 - **Blocked by design:** private, loopback and link-local addresses; non-HTTP protocols; unusual ports; LinkedIn, Indeed, Facebook and other sites that forbid automated reading. When a site blocks the reader, Kazi keeps the link as a manual capture instead of failing the whole batch.
+- **Match reasons:** after a card is read, Kazi compares the advert description with your master CV in the browser. It shows the keyword match percentage and the strongest matched terms. This happens locally; your CV is never sent to the link reader.
 - **Privacy:** the function logs only the host, status, duration, extraction type and byte count. It never logs the URL path, page content or your records. The pages are not stored.
 - **No keys:** link reading needs no API key or account. Deploying the function is enough.
 
@@ -170,7 +171,7 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v12`.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v13`.
 - No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
 - AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading is optional too: the manual form and the local parser work without it.
 
@@ -229,7 +230,7 @@ When changing precached assets, bump `CACHE_NAME` in `sw.js`. The worker is netw
 
 Kazi is an MVP built around one person's job search, designed so it can be used by others. See [PLAN.md](PLAN.md) for the product plan, architecture notes and the road to sync, email integration and richer capture.
 
-Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks and editable results. Next:
+Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks, local CV match reasons and editable results. Next:
 
 - Phase 1: a private forwarding alias and token-keyed mailbox, plus Gmail/Outlook add-ins that send only the open message.
 - Phase 2: discovery from public APIs, ATS watchlists and forwarded job alerts.

@@ -2837,6 +2837,21 @@ img { max-width: 100%; }
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.capture-link-match {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--ink-soft);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+.capture-link-match .icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 1px;
+  color: var(--cobalt);
+}
 .capture-link-warn {
   color: var(--ink-soft);
   font-size: 9.5px;

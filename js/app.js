@@ -2937,6 +2937,23 @@ function hostLabel(url) {
   }
 }
 
+function captureMatchFor(result) {
+  const description = result?.description || '';
+  if (!description || !Array.isArray(state.cvs) || !state.cvs.length) return null;
+  const master = state.cvs.find(cv => cv.kind === 'master') || state.cvs[0];
+  if (!master) return null;
+  try {
+    const analysis = analyseCV(master, description);
+    if (analysis.score == null) return null;
+    return {
+      score: analysis.score,
+      terms: analysis.matched.slice(0, 3).map(item => item.term)
+    };
+  } catch {
+    return null;
+  }
+}
+
 function captureLinkBadge(item) {
   if (item.status === 'queued') return { label: 'Not read', tone: 'queued' };
   if (item.status === 'reading') return { label: 'Reading', tone: 'reading' };
@@ -2995,6 +3012,7 @@ function captureLinkHTML(item) {
         <span class="capture-link-badge capture-link-badge--${badge.tone}">${esc(badge.label)}</span>
       </div>
       ${meta ? `<p class="capture-link-meta">${esc(meta)}</p>` : ''}
+      ${item.match ? `<p class="capture-link-match">${icon('target')}<span>${item.match.score}% match with your CV${item.match.terms.length ? ` · ${item.match.terms.map(esc).join(', ')}` : ''}</span></p>` : ''}
       ${item.error ? `<p class="capture-link-warn">${esc(item.error)}</p>` : ''}
       ${warnings.map(warning => `<p class="capture-link-warn">${esc(warning)}</p>`).join('')}
       ${duplicate.duplicate ? `<p class="capture-link-warn">Already in your pipeline — <a class="link-btn" href="#/jobs/${escAttr(duplicate.existing.id)}">open it</a>.</p>` : ''}
@@ -3050,6 +3068,7 @@ function syncCaptureLinks() {
     ...link,
     status: 'queued',
     result: null,
+    match: null,
     error: '',
     selected: true
   });
@@ -3107,6 +3126,7 @@ async function runCaptureEnrich() {
             : null;
           item.selected = Boolean(result.fallback?.role && result.fallback?.company);
         }
+        item.match = captureMatchFor(item.result);
         renderCaptureLinks();
       }
     });
@@ -3155,6 +3175,7 @@ function retryCaptureLink(url) {
   item.status = 'queued';
   item.error = '';
   item.result = null;
+  item.match = null;
   renderCaptureLinks();
   runCaptureEnrich();
 }
