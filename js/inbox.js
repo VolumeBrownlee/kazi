@@ -32,7 +32,7 @@ export function mergeSeenIds(seen, items, limit = 300) {
   return next.slice(-limit);
 }
 
-const EMAIL_NOISE = /^(unsubscribe|manage (?:email )?preferences|update (?:your )?preferences|view (?:this email )?in (?:your )?browser|privacy policy)\b/i;
+const EMAIL_NOISE = /^(unsubscribe|manage (?:email )?preferences|update (?:your )?preferences|view (?:this email )?in (?:your )?browser|privacy policy)(?:\s*[:|-]|\s*$)/i;
 
 function cleanEmailBody(value) {
   const lines = String(value || '').split('\n');

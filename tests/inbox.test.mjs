@@ -148,6 +148,7 @@ test('unsubscribe and preference links are left out of the capture text', () => 
     receivedAt: '2026-12-02T08:00:00Z',
     text: [
       'Role at Acme: https://example.com/jobs/1',
+      'Privacy Policy Analyst at Acme — https://example.com/jobs/2',
       'Unsubscribe: https://example.com/unsubscribe',
       'Manage preferences',
       'https://example.com/preferences',
@@ -156,9 +157,11 @@ test('unsubscribe and preference links are left out of the capture text', () => 
   }]);
 
   assert.match(text, /https:\/\/example\.com\/jobs\/1/);
+  assert.match(text, /Privacy Policy Analyst at Acme/);
+  assert.match(text, /https:\/\/example\.com\/jobs\/2/);
   assert.doesNotMatch(text, /unsubscribe/i);
   assert.doesNotMatch(text, /preferences/i);
-  assert.doesNotMatch(text, /privacy/i);
+  assert.doesNotMatch(text, /privacy policy:/i);
 });
 
 test('inbox config reads the supported environment variable names', () => {
