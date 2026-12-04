@@ -52,6 +52,7 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `index.html` | App shell, navigation, SVG sprite |
 | `js/app.js` | Routing, views, forms and interactions |
 | `js/store.js` | State, persistence, migrations, demo data, export |
+| `js/guide.js` | Feature registry, guide topics, start-here checklist and releases |
 | `js/parse.js` | Pure job/reply/date parsers |
 | `js/cv.js` | CV and cover rendering, keyword tailoring |
 | `js/url.js` | URL canonicalisation and duplicate keys |
@@ -72,6 +73,7 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `tests/parse.test.mjs` | Parser tests |
 | `tests/enrich.test.mjs` | Extraction and link-reader tests |
 | `tests/inbox.test.mjs` | Token, email, store and client tests |
+| `tests/guide.test.mjs` | Guide coverage, search and checklist tests |
 | `tests/fixtures/enrich/` | Saved job pages used by the extraction tests |
 
 The README has the full project map and the data/privacy model.
@@ -94,8 +96,21 @@ If a rule is specific to one job board, keep it narrow and document the example 
 3. Keep the feature usable offline and without AI.
 4. Test at 390px and at desktop width.
 5. Check keyboard order, focus, labels, contrast and reduced motion.
-6. Update the README if behavior or setup changes.
+6. Update the guide topic for the screen or workflow you changed (see below), and the README if behavior or setup changes.
 7. If you add or rename a precached file, bump `CACHE_NAME` in `sw.js`.
+
+## Learning content is part of the feature
+
+`js/guide.js` is the single source of truth for the in-app manual, the Today start-here path and What's New. A user-facing change is not finished until the guide matches it.
+
+1. **Update the affected topic.** Change its steps, tip, route, labels and keywords in `js/guide.js` so a new person can still complete the task. Add a topic if the change introduces a new screen or workflow.
+2. **Bump the version.** Increase `GUIDE_VERSION` by one and add a `GUIDE_RELEASES` entry with the date and a plain-language summary. Mark changed topics with the new `version`; only those show as new.
+3. **Keep the checklist honest.** `guideChecklist()` must derive progress from real records, not demo records, and each step must have a working destination. Add or update its test when the underlying data changes.
+4. **Keep deep links valid.** Topic ids are URLs (`#/guide/<id>`). Do not rename an id without updating the contextual help links in `js/app.js`.
+5. **Add the help link.** A main screen gets a `helpLink('<topic>')` beside its title or actions. Use an aria-label that describes the screen, not "help".
+6. **Run `npm test`.** `tests/guide.test.mjs` checks the registry shape, category coverage, version ordering and checklist logic.
+
+The tone is practical and calm. Say what the person can do, what stays private, and what an optional feature does not do. Avoid marketing claims, implementation details and screenshots that will age.
 
 ## Link-reading changes
 

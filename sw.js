@@ -1,7 +1,7 @@
 /* Kazi service worker — offline shell, app icons and Android share target.
    Everything stays on the device; this worker never calls an external API. */
 
-const CACHE_NAME = 'kazi-shell-v17';
+const CACHE_NAME = 'kazi-shell-v18';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const APP_SHELL = [
   './fonts/plex-mono-500.woff2',
   './js/app.js',
   './js/store.js',
+  './js/guide.js',
   './js/cv.js',
   './js/parse.js',
   './js/utils.js',

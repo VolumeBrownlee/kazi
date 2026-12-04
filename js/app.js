@@ -26,6 +26,11 @@ import {
   emailTextForCapture, unseenInboxItems, mergeSeenIds
 } from './inbox.js';
 import { aiAvailable, aiParseJob, aiSummary, aiCover } from './ai.js';
+import {
+  GUIDE_VERSION, GUIDE_TOPICS, GUIDE_RELEASES,
+  guideTopic, guideTopicsByCategory, guideSearchText, guideTopicIsNew,
+  guideUnseenTopics, guideProgress
+} from './guide.js';
 
 import {
   esc, uid, todayISO, nowISO, formatDate, formatDateLong, formatDateTime, formatTime,
@@ -137,6 +142,7 @@ function demoBanner() {
       ${icon('folder')}
       <span><strong>Sample workspace.</strong> These eight applications are examples so you can try everything. Your own data stays separate.</span>
       <div class="demo-banner-actions">
+        <a class="btn" href="#/guide">Guide</a>
         <a class="btn" href="#/settings">Manage</a>
         <button class="btn" type="button" data-action="dismiss-demo">Hide</button>
       </div>
@@ -153,6 +159,10 @@ function pageHead({ eyebrow, title, lede, actions = '' }) {
       </div>
       ${actions ? `<div class="head-actions">${actions}</div>` : ''}
     </header>`;
+}
+
+function helpLink(topic, label = 'Open the guide for this screen') {
+  return `<a class="page-help" href="#/guide/${escAttr(topic)}" aria-label="${escAttr(label)}" title="How this works">${icon('help')}</a>`;
 }
 
 function emptyState({ iconName = 'briefcase', title, text, action = '' }) {
@@ -257,6 +267,7 @@ function activeSection(segments) {
   if (root === 'calendar') return 'calendar';
   if (root === 'people') return 'people';
   if (root === 'insights') return 'insights';
+  if (root === 'guide') return 'guide';
   if (root === 'settings') return 'settings';
   if (root === 'more') return 'more';
   return 'today';
@@ -350,6 +361,9 @@ function renderRoute({ scroll = true } = {}) {
     } else if (root === 'more') {
       markup = viewMore();
       title = 'More';
+    } else if (root === 'guide') {
+      markup = viewGuide(route);
+      title = 'Guide';
     } else if (root === 'print' && route.segments[1] && route.segments[2]) {
       markup = viewPrint(route.segments[1], route.segments[2]);
       title = route.segments[1] === 'cv'
@@ -377,6 +391,13 @@ function renderRoute({ scroll = true } = {}) {
   const main = document.getElementById('view');
   main.setAttribute('aria-label', title);
   if (root === 'jobs' && !id) requestAnimationFrame(applyJobFilters);
+  if (root === 'guide') {
+    requestAnimationFrame(() => {
+      const topic = id ? document.getElementById(`guide-${id}`) : null;
+      const target = topic || (route.query.get('new') === '1' ? document.getElementById('whats-new') : null);
+      scrollToGuideTarget(target);
+    });
+  }
 }
 
 function notFound() {
@@ -569,6 +590,55 @@ function watchingSummary(attentionIds) {
   };
 }
 
+function todayWhatsNew() {
+  const seen = Number(state.meta.guideSeenVersion || 0);
+  if (seen >= GUIDE_VERSION) return '';
+  const latest = [...GUIDE_RELEASES].reverse().find(release => release.version === GUIDE_VERSION)
+    || GUIDE_RELEASES[GUIDE_RELEASES.length - 1];
+  if (!latest) return '';
+  return `
+    <section class="today-new" aria-labelledby="today-new-title">
+      <div class="today-new-head">
+        <p class="eyebrow"><span class="dot"></span>New in Kazi</p>
+        <button class="today-start-dismiss" type="button" data-action="guide-seen">Dismiss</button>
+      </div>
+      <h2 id="today-new-title">${esc(latest.title)}</h2>
+      <p>${esc(latest.summary)}</p>
+      <div class="today-new-actions">
+        <a class="text-link" href="#/guide?new=1">See what changed ${icon('arrow-right')}</a>
+      </div>
+    </section>`;
+}
+
+function todayStartCard() {
+  if (state.meta.demo || state.meta.guideChecklistDismissed) return '';
+  const progress = guideProgress(state);
+  if (progress.complete || !progress.next) return '';
+  const next = progress.next;
+  const cta = next.action
+    ? `<button class="btn btn-primary btn-sm" type="button" data-action="${escAttr(next.action)}">${icon('plus')} ${esc(next.cta)}</button>`
+    : `<a class="btn btn-primary btn-sm" href="${escAttr(next.href)}">${esc(next.cta)} ${icon('arrow-right')}</a>`;
+  return `
+    <section class="today-start" aria-labelledby="today-start-title">
+      <div class="today-start-head">
+        <div>
+          <p class="eyebrow"><span class="dot"></span>Start here · ${progress.done} of ${progress.total}</p>
+          <h2 id="today-start-title">Make Kazi yours</h2>
+        </div>
+        <button class="today-start-dismiss" type="button" data-action="guide-dismiss">Hide</button>
+      </div>
+      <p>${esc(next.copy)}</p>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="${progress.total}" aria-valuenow="${progress.done}" aria-label="Start-here progress">
+        <div class="progress-fill" style="width:${progress.percent}%"></div>
+      </div>
+      <p class="today-start-next"><strong>Next:</strong> ${esc(next.title)}</p>
+      <div class="today-start-actions">
+        ${cta}
+        <a class="btn btn-outline btn-sm" href="#/guide">Open the guide</a>
+      </div>
+    </section>`;
+}
+
 function viewToday() {
   const attention = needsAttention(state);
   const attentionIds = new Set(attention.map(item => item.app.id));
@@ -634,6 +704,8 @@ function viewToday() {
         </div>
       </header>
 
+      ${todayWhatsNew()}
+
       ${focus ? `
         <section class="moves" aria-label="Today's moves">
           ${primary}
@@ -646,13 +718,18 @@ function viewToday() {
           <button class="action" type="button" data-action="capture">${icon('plus')} Capture a job</button>
         </section>`}
 
+      ${todayStartCard()}
+
       <section class="watching">
         <div class="watching-head mono">
           <span>${esc(watching.label)} · ${watching.count}</span>
           <span class="watching-line" aria-hidden="true"></span>
         </div>
         <p>${esc(watching.text)}</p>
-        <a class="text-link" href="#/jobs">Open pipeline ${icon('arrow-right')}</a>
+        <div class="watching-links">
+          <a class="text-link" href="#/jobs">Open pipeline ${icon('arrow-right')}</a>
+          <a class="text-link" href="#/guide">How Kazi works</a>
+        </div>
       </section>
     </div>`;
 }
@@ -905,7 +982,10 @@ function viewJobs() {
           <h1 class="page-title">Pipeline</h1>
           <p class="page-lede">Grouped by who moves next.</p>
         </div>
-        <span class="page-count">${pl(apps.length, 'application')}</span>
+        <div class="head-actions">
+          <span class="page-count">${pl(apps.length, 'application')}</span>
+          ${helpLink('pipeline', 'How the pipeline works')}
+        </div>
       </header>
 
       ${apps.length ? `
@@ -1245,7 +1325,10 @@ function viewJob(appId) {
       <header class="job-head">
         <div class="job-kicker">
           <span class="mono">${esc(applicationCode(app))}</span>
-          <span class="job-state mono"><span class="pipe-signal ${jobStateSignal(app)}" aria-hidden="true"></span>${esc(jobStateLabel(app))}</span>
+          <span class="job-kicker-side">
+            <span class="job-state mono"><span class="pipe-signal ${jobStateSignal(app)}" aria-hidden="true"></span>${esc(jobStateLabel(app))}</span>
+            ${helpLink('job', 'How to work this application')}
+          </span>
         </div>
         <h1>${esc(app.role || 'Untitled role')}</h1>
         <p class="job-company">${esc(app.company || 'Company not set')}</p>
@@ -1448,6 +1531,7 @@ function viewCalendar() {
         <div class="head-actions">
           <button class="btn btn-outline" type="button" data-action="export-ics">${icon('download')} Add to calendar</button>
           <button class="btn btn-primary" type="button" data-action="capture">${icon('plus')} Capture a job</button>
+          ${helpLink('calendar', 'How the calendar works')}
         </div>
       </header>
 
@@ -1605,6 +1689,7 @@ function viewStudio() {
         <div class="head-actions">
           <button class="btn btn-outline" type="button" data-action="new-cover">${icon('mail')} New cover letter</button>
           <button class="btn btn-primary" type="button" data-action="new-cv">${icon('plus')} New CV</button>
+          ${helpLink('cv-studio', 'How CV studio works')}
         </div>
       </header>
 
@@ -1741,6 +1826,7 @@ function viewCVEditor(id) {
           <button class="btn btn-primary" type="button" data-action="save-cv" data-id="${cv.id}">${icon('check')} Save</button>
           <a class="btn btn-outline" href="#/print/cv/${cv.id}">${icon('printer')} <span class="btn-label-long">Print / PDF</span></a>
           <button class="btn btn-outline" type="button" data-action="download-cv" data-id="${cv.id}">${icon('download')} <span class="btn-label-long">Word</span></button>
+          ${helpLink('cv-studio', 'How to tailor and export a CV')}
           <details class="menu">
             <summary aria-label="More CV actions">${icon('more')}</summary>
             <div class="menu-panel">
@@ -1976,6 +2062,7 @@ function viewCoverEditor(id) {
           <button class="btn btn-primary" type="button" data-action="save-cover" data-id="${cover.id}">${icon('check')} Save</button>
           <a class="btn btn-outline" href="#/print/cover/${cover.id}">${icon('printer')} <span class="btn-label-long">Print / PDF</span></a>
           <button class="btn btn-outline" type="button" data-action="download-cover" data-id="${cover.id}">${icon('download')} <span class="btn-label-long">Word</span></button>
+          ${helpLink('cover-letters', 'How cover letters work')}
           <details class="menu">
             <summary aria-label="More cover letter actions">${icon('more')}</summary>
             <div class="menu-panel">
@@ -2178,6 +2265,7 @@ function viewProfile() {
         <div class="head-actions">
           <a class="btn btn-outline" href="#/studio">Cancel</a>
           <button class="btn btn-primary" type="submit" form="profile-form">${icon('check')} Save profile</button>
+          ${helpLink('profile', 'How your profile is used')}
         </div>
       </header>
 
@@ -2357,6 +2445,7 @@ function viewInsights() {
         <div class="head-actions">
           <button class="btn btn-outline" type="button" data-action="export-csv">${icon('download')} Export CSV</button>
           <button class="btn btn-outline" type="button" data-action="export-ics">${icon('calendar')} Calendar</button>
+          ${helpLink('insights', 'How to read your insights')}
         </div>
       </header>
 
@@ -2476,6 +2565,7 @@ function viewPeople() {
         </div>
         <div class="head-actions">
           <button class="btn btn-primary" type="button" data-action="capture">${icon('plus')} Capture a job</button>
+          ${helpLink('people', 'How People works')}
         </div>
       </header>
 
@@ -2581,6 +2671,7 @@ function viewSettings() {
         <div class="head-actions">
           <a class="btn btn-outline" href="#/studio/profile">${icon('user')} Edit profile</a>
           <button class="btn btn-primary" type="button" data-action="export-backup">${icon('download')} Back up</button>
+          ${helpLink('settings', 'How settings work')}
         </div>
       </header>
 
@@ -2687,6 +2778,27 @@ function viewSettings() {
             </div>
           </section>
 
+          <section class="card settings-section">
+            <div class="settings-section-head"><h2>Help and guide</h2><p>Learn any feature, or catch up on what changed.</p></div>
+            <div class="settings-body">
+              <div class="setting-row">
+                <div class="setting-copy"><strong>The complete Kazi guide</strong><span>Search ${GUIDE_TOPICS.length} topics, follow the start-here path, and see what is new in this version.</span></div>
+                <div class="data-actions" style="padding:0">
+                  <a class="btn btn-outline btn-sm" href="#/guide">${icon('book')} Open the guide</a>
+                  <a class="btn btn-ghost btn-sm" href="#/guide?new=1">What's new</a>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>Start-here checklist</strong><span>A short path on Today that updates as you capture, tailor and back up.</span></div>
+                <div class="data-actions" style="padding:0">
+                  ${state.meta.guideChecklistDismissed
+                    ? '<button class="btn btn-ghost btn-sm" type="button" data-action="guide-restore">Show on Today</button>'
+                    : '<button class="btn btn-ghost btn-sm" type="button" data-action="guide-dismiss">Hide from Today</button>'}
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section class="card settings-section danger-zone">
             <div class="settings-section-head"><h2>Danger zone</h2><p>Start over completely. This cannot be undone.</p></div>
             <div class="settings-body">
@@ -2743,6 +2855,7 @@ function viewMore() {
     { href: '#/people', iconName: 'users', title: 'People', copy: 'Recruiters and contacts' },
     { href: '#/insights', iconName: 'chart', title: 'Insights', copy: 'Rates, sources and progress' },
     { href: '#/studio/profile', iconName: 'user', title: 'Profile', copy: 'Your CV source of truth' },
+    { href: '#/guide', iconName: 'book', title: 'Guide', copy: 'Learn every feature' },
     { href: '#/settings', iconName: 'settings', title: 'Settings', copy: 'Data, reminders and backup' }
   ];
   const completeness = profileCompleteness(state.profile);
@@ -2782,6 +2895,236 @@ function viewMore() {
 
       <p class="more-footnote">Kazi keeps your job search in this browser. No account, no tracking.</p>
     </div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Guide                                                               */
+/* ------------------------------------------------------------------ */
+
+function guideScrollOffset() {
+  const topbar = document.querySelector('.mobile-topbar');
+  const visible = topbar && getComputedStyle(topbar).display !== 'none';
+  return visible ? topbar.getBoundingClientRect().height + 12 : 16;
+}
+
+function scrollToGuideTarget(target, { smooth = false } = {}) {
+  if (!target) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - guideScrollOffset());
+  window.scrollTo({ top, behavior: smooth && !reduced ? 'smooth' : 'auto' });
+}
+
+function guideChecklistRow(item, nextId) {
+  const action = item.done
+    ? ''
+    : item.action
+      ? `<button class="btn btn-ghost btn-sm" type="button" data-action="${escAttr(item.action)}">${esc(item.cta)}</button>`
+      : `<a class="btn btn-ghost btn-sm" href="${escAttr(item.href)}">${esc(item.cta)}</a>`;
+  return `
+    <li class="guide-check${item.done ? ' guide-check--done' : ''}${item.id === nextId ? ' guide-check--next' : ''}">
+      <span class="guide-check-icon" aria-hidden="true">${item.done ? icon('check') : ''}</span>
+      <span class="guide-check-copy">
+        <strong>${esc(item.title)}</strong>
+        <span>${esc(item.copy)}</span>
+      </span>
+      ${action}
+    </li>`;
+}
+
+function guideChecklistSection() {
+  const progress = guideProgress(state);
+  const nextId = progress.next?.id || '';
+  return `
+    <section class="guide-start" id="guide-start" aria-labelledby="guide-start-title">
+      <div class="guide-start-head">
+        <div>
+          <p class="eyebrow"><span class="dot"></span>Start here</p>
+          <h2 id="guide-start-title">Your start-here path</h2>
+          <p class="guide-start-lede">A short path through the whole app. It updates as you use Kazi; nothing here is a test.</p>
+        </div>
+        <div class="guide-progress" aria-label="${progress.done} of ${progress.total} steps done">
+          <strong>${progress.done}/${progress.total}</strong>
+          <span>done</span>
+        </div>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="${progress.total}" aria-valuenow="${progress.done}" aria-label="Start-here progress">
+        <div class="progress-fill" style="width:${progress.percent}%"></div>
+      </div>
+      <p class="guide-next">${progress.next ? `<strong>Next:</strong> ${esc(progress.next.title)}` : '<strong>All seven steps are done.</strong> Keep the guide nearby as your search changes.'}</p>
+      <ol class="guide-checklist">
+        ${progress.items.map(item => guideChecklistRow(item, nextId)).join('')}
+      </ol>
+      <div class="guide-start-foot">
+        ${state.meta.guideChecklistDismissed
+          ? '<button class="btn btn-ghost btn-sm" type="button" data-action="guide-restore">Show checklist on Today</button>'
+          : '<button class="btn btn-ghost btn-sm" type="button" data-action="guide-dismiss">Hide checklist from Today</button>'}
+        <a class="text-link" href="#/guide/start">Read the orientation ${icon('arrow-right')}</a>
+      </div>
+    </section>`;
+}
+
+function guideReleaseSection() {
+  const seen = Number(state.meta.guideSeenVersion || 0);
+  const unseen = guideUnseenTopics(seen);
+  const latest = GUIDE_RELEASES[GUIDE_RELEASES.length - 1];
+  if (!latest) return '';
+  const older = [...GUIDE_RELEASES].slice(0, -1).reverse();
+  const unread = seen < GUIDE_VERSION;
+  return `
+    <section class="guide-release" id="whats-new" aria-labelledby="guide-new-title">
+      <div class="guide-release-head">
+        <div>
+          <p class="eyebrow"><span class="dot"></span>What's new</p>
+          <h2 id="guide-new-title">${esc(latest.title)}</h2>
+          <p>${esc(latest.summary)}</p>
+        </div>
+        <span class="guide-version">v${latest.version} · ${esc(formatDate(latest.date, { year: true }))}</span>
+      </div>
+      ${unseen.length ? `
+        <div class="guide-new-list">
+          <p class="mono">Updated topics</p>
+          ${unseen.slice(0, 6).map(topic => `<a href="#/guide/${escAttr(topic.id)}">${icon('arrow-right')} ${esc(topic.title)}</a>`).join('')}
+          ${unseen.length > 6 ? `<p class="guide-new-more">Plus ${unseen.length - 6} more updated topics below.</p>` : ''}
+        </div>` : ''}
+      ${unread
+        ? `<div class="data-actions">
+            <button class="btn btn-outline btn-sm" type="button" data-action="guide-seen">Mark as seen</button>
+          </div>`
+        : `<p class="guide-up-to-date">${icon('check')} You are up to date.</p>`}
+      ${older.length ? `
+        <details class="guide-archive">
+          <summary>Earlier updates (${older.length})</summary>
+          <ol>
+            ${older.map(release => `
+              <li>
+                <span class="guide-version">v${release.version} · ${esc(formatDate(release.date, { year: true }))}</span>
+                <strong>${esc(release.title)}</strong>
+                <p>${esc(release.summary)}</p>
+              </li>`).join('')}
+          </ol>
+        </details>` : ''}
+    </section>`;
+}
+
+function guideTopicCard(topic, { seenVersion = 0, open = false } = {}) {
+  const isNew = guideTopicIsNew(topic, seenVersion);
+  const cta = topic.action
+    ? `<button class="btn btn-outline btn-sm" type="button" data-action="${escAttr(topic.action)}">${icon('plus')} ${esc(topic.routeLabel)}</button>`
+    : topic.route
+      ? `<a class="btn btn-outline btn-sm" href="${escAttr(topic.route)}">${esc(topic.routeLabel)} ${icon('arrow-right')}</a>`
+      : '';
+  return `
+    <article class="guide-topic" id="guide-${escAttr(topic.id)}" data-guide-topic data-guide-search="${escAttr(guideSearchText(topic))}">
+      <details${open ? ' open' : ''}>
+        <summary>
+          <span class="guide-icon" aria-hidden="true">${icon(topic.icon)}</span>
+          <span class="guide-topic-copy">
+            <strong>${esc(topic.title)}</strong>
+            <span>${esc(topic.summary)}</span>
+          </span>
+          ${isNew ? '<span class="guide-new">New</span>' : ''}
+          ${icon('chevron-down')}
+        </summary>
+        <div class="guide-topic-body">
+          <ol class="guide-steps">${(topic.steps || []).map(step => `<li>${esc(step)}</li>`).join('')}</ol>
+          ${topic.tip ? `<div class="guide-tip">${icon('star')}<p>${esc(topic.tip)}</p></div>` : ''}
+          ${cta ? `<div class="guide-topic-foot">${cta}</div>` : ''}
+        </div>
+      </details>
+    </article>`;
+}
+
+function viewGuide(route) {
+  const focusId = route.segments[1] || '';
+  const seen = Number(state.meta.guideSeenVersion || 0);
+  const grouped = guideTopicsByCategory();
+  return `
+    <div class="page guide-page">
+      <header class="page-head">
+        <div class="page-head-copy">
+          <p class="eyebrow"><span class="dot"></span>Learn the whole app</p>
+          <h1 class="page-title">How Kazi works</h1>
+          <p class="page-lede">A practical guide to every part of Kazi, from your first capture to your last backup. Search it, or follow the start-here path.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn btn-outline" href="#/today">Back to Today</a>
+        </div>
+      </header>
+
+      <div class="guide-tools">
+        <label class="guide-search">
+          ${icon('search')}
+          <input id="guide-search" type="search" placeholder="Search the guide…" autocomplete="off" aria-label="Search the guide">
+        </label>
+        <span class="guide-count" id="guide-count" aria-hidden="true">${GUIDE_TOPICS.length} topics</span>
+        <span class="sr-only" id="guide-search-status" role="status" aria-live="polite"></span>
+      </div>
+
+      <nav class="guide-nav" aria-label="Guide sections">
+        <button type="button" data-action="guide-jump" data-target="guide-start">Start path</button>
+        <button type="button" data-action="guide-jump" data-target="whats-new">What's new</button>
+        ${grouped.map(category => `<button type="button" data-action="guide-jump" data-target="guide-cat-${escAttr(category.id)}">${esc(category.label)}</button>`).join('')}
+      </nav>
+
+      ${state.meta.demo ? `<p class="guide-demo-note">${icon('folder')} You are exploring the sample workspace. This path tracks your own records; the sample stays separate.</p>` : ''}
+
+      ${guideChecklistSection()}
+      ${guideReleaseSection()}
+
+      <div id="guide-sections">
+        ${grouped.map(category => `
+          <section class="guide-section" id="guide-cat-${escAttr(category.id)}" data-guide-section>
+            <div class="section-head">
+              <h2 class="section-title">${esc(category.label)}</h2>
+              <p>${esc(category.copy)}</p>
+            </div>
+            <div class="guide-topics">
+              ${category.topics.map(topic => guideTopicCard(topic, { seenVersion: seen, open: topic.id === focusId })).join('')}
+            </div>
+          </section>`).join('')}
+      </div>
+
+      <div class="guide-no-results" id="guide-no-results" hidden>
+        ${emptyState({
+          iconName: 'search',
+          title: 'No guide topic matches',
+          text: 'Try a shorter word, or clear the search to browse every section.',
+          action: '<button class="btn btn-outline btn-sm" type="button" data-action="guide-clear-search">Clear search</button>'
+        })}
+      </div>
+    </div>`;
+}
+
+function filterGuide(query) {
+  const page = document.querySelector('.guide-page');
+  if (!page) return;
+  const q = String(query || '').trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  const searching = terms.length > 0;
+  page.classList.toggle('is-searching', searching);
+  let visible = 0;
+  page.querySelectorAll('[data-guide-topic]').forEach(card => {
+    const match = !searching || terms.every(term => card.dataset.guideSearch.includes(term));
+    card.hidden = !match;
+    const details = card.querySelector('details');
+    if (details) details.open = Boolean(searching && match);
+    if (match) visible += 1;
+  });
+  page.querySelectorAll('[data-guide-section]').forEach(section => {
+    section.hidden = ![...section.querySelectorAll('[data-guide-topic]')].some(card => !card.hidden);
+  });
+  const count = document.getElementById('guide-count');
+  if (count) count.textContent = searching ? pl(visible, 'match', 'matches') : `${GUIDE_TOPICS.length} topics`;
+  const status = document.getElementById('guide-search-status');
+  if (status) {
+    status.textContent = searching
+      ? visible
+        ? `${pl(visible, 'topic')} match “${q}”.`
+        : `No topics match “${q}”.`
+      : `Showing all ${GUIDE_TOPICS.length} topics.`;
+  }
+  const empty = document.getElementById('guide-no-results');
+  if (empty) empty.hidden = visible > 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4050,6 +4393,44 @@ async function handleAction(action, element) {
       saveState(state);
       renderRoute({ scroll: false });
       return;
+    case 'guide-seen':
+      state.meta.guideSeenVersion = GUIDE_VERSION;
+      saveState(state);
+      renderRoute({ scroll: false });
+      toast('You are up to date. New features will appear here.');
+      return;
+    case 'guide-dismiss':
+      state.meta.guideChecklistDismissed = true;
+      saveState(state);
+      renderRoute({ scroll: false });
+      toast('Start-here checklist hidden. You can restore it from the guide.');
+      return;
+    case 'guide-restore':
+      state.meta.guideChecklistDismissed = false;
+      saveState(state);
+      renderRoute({ scroll: false });
+      toast('The start-here checklist is back on Today.');
+      return;
+    case 'guide-jump': {
+      const target = document.getElementById(element.dataset.target || '');
+      if (!target) return;
+      scrollToGuideTarget(target, { smooth: true });
+      const focusable = target.querySelector('h2, summary, input');
+      if (focusable) {
+        focusable.setAttribute('tabindex', '-1');
+        focusable.focus({ preventScroll: true });
+      }
+      return;
+    }
+    case 'guide-clear-search': {
+      const input = document.getElementById('guide-search');
+      if (input) {
+        input.value = '';
+        filterGuide('');
+        input.focus();
+      }
+      return;
+    }
     case 'parse-capture':
       runCaptureParse();
       return;
@@ -5208,6 +5589,10 @@ function handleInput(event) {
     applyJobFilters();
     return;
   }
+  if (target.id === 'guide-search') {
+    filterGuide(target.value);
+    return;
+  }
   if (target.id === 'capture-text') {
     if (ui.captureLinkTimer) window.clearTimeout(ui.captureLinkTimer);
     ui.captureLinkTimer = window.setTimeout(() => {
@@ -5225,6 +5610,11 @@ function handleKeydown(event) {
     if (modalRoot.firstElementChild) {
       closeModal();
       return;
+    }
+    if (event.target instanceof HTMLElement && event.target.id === 'guide-search' && event.target.value) {
+      event.target.value = '';
+      filterGuide('');
+      event.preventDefault();
     }
     return;
   }

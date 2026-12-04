@@ -15,6 +15,7 @@
 - [ ] No analytics, trackers, background network calls or client-side keys.
 - [ ] Works offline and without AI, or the change explains why not.
 - [ ] `CACHE_NAME` bumped in `sw.js` if precached files changed.
+- [ ] Guide topics updated in `js/guide.js`; `GUIDE_VERSION` and `GUIDE_RELEASES` bumped if behavior changed.
 - [ ] README or CONTRIBUTING updated if behavior or setup changed.
 
 ## Notes

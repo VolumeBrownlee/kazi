@@ -25,6 +25,7 @@ No account. No trackers. Your records stay in the browser on your device. The se
 - **Cover letters that start somewhere.** Generate a draft grounded in the job and your CV, then edit it with autosave.
 - **Optional AI, clearly bounded.** Off by default. When you turn it on and press an AI action, Kazi can read a messy message, suggest a CV summary or draft a cover letter through a small server-side proxy. The local parser and generators keep working without it.
 - **People and context.** Keep contacts, notes, timeline events and attachments with the application they belong to.
+- **A guide that grows with the app.** A searchable in-app guide covers every screen, a start-here path on Today updates from your real records, and What's New points to each release. Contextual **?** links open the relevant topic from the screen you are on.
 - **Portable by design.** JSON backup includes records and attachments. CSV export covers the pipeline. Restore a backup on another browser or device.
 - **Works offline.** A service worker caches the shell; after the first load, the app opens without a connection.
 
@@ -148,6 +149,14 @@ The onboarding screen offers two paths:
 
 You can load the sample workspace later from **Settings → Sample workspace**, and remove it again without touching your own records.
 
+### Learn the app
+
+Open **Guide** in the sidebar (or **More → Guide**) for a searchable topic on every current feature, from capture to backups. Deep links such as `#/guide/pipeline` open a topic directly, and the **?** beside a screen's title jumps to its topic. The guide is the manual: it stays inside the app and works offline.
+
+Today also carries a short **Start here** path. It is derived from your real records (not the sample workspace) and points at the next useful action, so it disappears naturally as you capture, schedule, tailor and back up. Hide it from Today and restore it later in the guide or Settings.
+
+When a new version adds or changes a feature, the author updates the topic and bumps `GUIDE_VERSION` in `js/guide.js`. The next visit shows a one-time What's New card, and this is how the in-app manual stays current without a separate changelog. The sample workspace never affects checklist progress or What's New.
+
 ### Capture a job
 
 Use the **+** button, the Capture shortcut, or share from another app. Kazi accepts:
@@ -192,7 +201,7 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v17`. API responses are never cached.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v18`. API responses are never cached.
 - No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider; **Check email** reads `/api/inbox`. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
 - AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading and email capture are optional too: the manual form and the local parser work without either.
 
@@ -222,6 +231,7 @@ kazi/
 ├── js/
 │   ├── app.js              routing, views, forms, actions, editors
 │   ├── store.js            state, persistence, demo data, analytics, export
+│   ├── guide.js            feature registry, guide topics, checklist, releases
 │   ├── cv.js               CV/cover rendering and keyword tailoring
 │   ├── parse.js            job/reply/date parsing
 │   ├── url.js              URL canonicalisation and duplicate keys
@@ -245,6 +255,7 @@ kazi/
 │   ├── parse.test.mjs      parser tests
 │   ├── enrich.test.mjs     extraction and link-reader tests
 │   ├── inbox.test.mjs      token, email, store and client tests
+│   ├── guide.test.mjs      guide coverage, search and checklist tests
 │   └── fixtures/enrich/    saved job pages for extraction tests
 ├── icons/                  app icon, favicons, social card
 ├── CONTRIBUTING.md         setup, checks and contribution rules

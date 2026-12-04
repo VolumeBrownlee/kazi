@@ -13,6 +13,7 @@ import {
   uid, nowISO, todayISO, addDaysISO, daysUntil, formatDate, formatTime, toISODate,
   toCSV, rowsToObjects, blobToDataURL, dataURLToBlob, parseDateOnly
 } from './utils.js';
+import { GUIDE_VERSION } from './guide.js';
 
 export const STORAGE_KEY = 'kazi.state.v1';
 
@@ -79,7 +80,9 @@ export function defaultState() {
       profileIsDemo: false,
       lastExportAt: null,
       lastNotified: null,
-      demoSeededAt: null
+      demoSeededAt: null,
+      guideSeenVersion: GUIDE_VERSION,
+      guideChecklistDismissed: false
     },
     profile: defaultProfile(),
     applications: [],
@@ -231,6 +234,12 @@ export function normaliseApplication(app = {}) {
   return value;
 }
 
+function guideSeenVersion(value) {
+  const version = Number(value);
+  if (value === null || value === '' || !Number.isFinite(version)) return GUIDE_VERSION;
+  return Math.max(0, Math.min(GUIDE_VERSION, Math.floor(version)));
+}
+
 export function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -238,6 +247,10 @@ export function loadState() {
     const parsed = JSON.parse(raw);
     const base = defaultState();
     const merged = deepMerge(base, parsed);
+    const storedMeta = parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {};
+    const hasGuideVersion = storedMeta.guideSeenVersion !== undefined
+      && storedMeta.guideSeenVersion !== null
+      && storedMeta.guideSeenVersion !== '';
     merged.version = 1;
     merged.profile = normaliseProfile({ ...defaultProfile(), ...(parsed.profile || {}) });
     merged.applications = Array.isArray(parsed.applications) ? parsed.applications.map(normaliseApplication) : [];
@@ -252,7 +265,16 @@ export function loadState() {
     merged.settings.inboxCheckedAt = typeof merged.settings.inboxCheckedAt === 'string'
       ? merged.settings.inboxCheckedAt
       : '';
-    merged.meta = { ...base.meta, ...(parsed.meta || {}) };
+    merged.meta = { ...base.meta, ...storedMeta };
+    merged.meta.guideSeenVersion = hasGuideVersion
+      ? guideSeenVersion(merged.meta.guideSeenVersion)
+      : 0;
+    merged.meta.guideChecklistDismissed = merged.meta.guideChecklistDismissed === true;
+    if (!hasGuideVersion) {
+      // An older workspace predates the guide: show the one-time What's New
+      // card. Persist 0 so it stays unread until the person marks it seen.
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(merged)); } catch { /* storage can be unavailable */ }
+    }
     return merged;
   } catch (error) {
     console.error('Kazi could not load your saved data.', error);
@@ -1364,6 +1386,8 @@ function loadStateFromObject(parsed) {
   merged.covers = Array.isArray(parsed.covers) ? parsed.covers.map(ensureCover) : [];
   merged.settings = { ...base.settings, ...(parsed.settings || {}) };
   merged.meta = { ...base.meta, ...(parsed.meta || {}) };
+  merged.meta.guideSeenVersion = guideSeenVersion(merged.meta.guideSeenVersion);
+  merged.meta.guideChecklistDismissed = merged.meta.guideChecklistDismissed === true;
   return merged;
 }
 
