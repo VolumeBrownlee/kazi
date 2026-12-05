@@ -31,7 +31,10 @@ const BOARD_LIMITS = {
   smartrecruiters: 6_000_000
 };
 
-const USER_AGENT = 'KaziDiscovery/1.0 (+https://github.com/VolumeBrownlee/kazi)';
+/* ReliefWeb's edge blocks unknown automated clients. Keep Kazi identifiable
+   and the contact URL visible, but include the compatibility token their feed
+   allowlist accepts for read-only RSS clients. */
+const USER_AGENT = 'KaziDiscovery/1.0 (+https://github.com/VolumeBrownlee/kazi; curl-compatible)';
 
 export class DiscoveryError extends Error {
   constructor(code, status, message) {
