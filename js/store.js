@@ -14,6 +14,7 @@ import {
   toCSV, rowsToObjects, blobToDataURL, dataURLToBlob, parseDateOnly
 } from './utils.js';
 import { GUIDE_VERSION } from './guide.js';
+import { normaliseDiscoverySettings } from './discover.js';
 
 export const STORAGE_KEY = 'kazi.state.v1';
 
@@ -96,7 +97,8 @@ export function defaultState() {
       ai: false,
       inboxToken: '',
       inboxSeen: [],
-      inboxCheckedAt: ''
+      inboxCheckedAt: '',
+      discovery: normaliseDiscoverySettings()
     }
   };
 }
@@ -265,6 +267,7 @@ export function loadState() {
     merged.settings.inboxCheckedAt = typeof merged.settings.inboxCheckedAt === 'string'
       ? merged.settings.inboxCheckedAt
       : '';
+    merged.settings.discovery = normaliseDiscoverySettings(merged.settings.discovery);
     merged.meta = { ...base.meta, ...storedMeta };
     merged.meta.guideSeenVersion = hasGuideVersion
       ? guideSeenVersion(merged.meta.guideSeenVersion)
@@ -1385,6 +1388,7 @@ function loadStateFromObject(parsed) {
   merged.cvs = Array.isArray(parsed.cvs) ? parsed.cvs.map(normaliseCV) : [];
   merged.covers = Array.isArray(parsed.covers) ? parsed.covers.map(ensureCover) : [];
   merged.settings = { ...base.settings, ...(parsed.settings || {}) };
+  merged.settings.discovery = normaliseDiscoverySettings(merged.settings.discovery);
   merged.meta = { ...base.meta, ...(parsed.meta || {}) };
   merged.meta.guideSeenVersion = guideSeenVersion(merged.meta.guideSeenVersion);
   merged.meta.guideChecklistDismissed = merged.meta.guideChecklistDismissed === true;

@@ -17,7 +17,7 @@ For anything larger than a small fix, open an issue first so we can agree on the
 Kazi is built around a few promises. A change should keep them:
 
 1. **Local-first.** Records stay in `localStorage`; attachments stay in IndexedDB. There is no account. The optional token inbox holds only forwarded, labelled emails for 14 days and is not a workspace database.
-2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page. Email is pulled only when the person presses **Check email**, and only labelled messages reach the server.
+2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page. Email is pulled only when the person presses **Check email**, and only labelled messages reach the server. Discovery runs only when the person presses **Check public sources**, fetches only fixed public sources, and keeps watchlists in the browser.
 3. **No key in the browser.** AI calls go through `api/ai.js`; keys live in server environment variables.
 4. **Works offline.** The shell is precached by `sw.js`; new runtime assets need a cache version bump.
 5. **Phone first.** Test at 390px wide before desktop.
@@ -53,6 +53,7 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `js/app.js` | Routing, views, forms and interactions |
 | `js/store.js` | State, persistence, migrations, demo data, export |
 | `js/guide.js` | Feature registry, guide topics, start-here checklist and releases |
+| `js/discover.js` | Discovery sources, watchlists, ranking, cache and client |
 | `js/parse.js` | Pure job/reply/date parsers |
 | `js/cv.js` | CV and cover rendering, keyword tailoring |
 | `js/url.js` | URL canonicalisation and duplicate keys |
@@ -62,6 +63,8 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `api/ai.js` | Server-side AI proxy |
 | `api/enrich.js` | Stateless link reader |
 | `api/inbox.js` | Token inbox endpoint and rate limits |
+| `api/discover.js` | Public-role discovery endpoint and rate limits |
+| `api/_discover.js` | Fixed-source RSS and ATS adapters |
 | `api/_inbox.js` | Token validation, email sanitising and retention |
 | `api/_inbox-store.js` | Upstash-compatible list store and rate limits |
 | `api/_extract.js` | JSON-LD/Open Graph/HTML extraction |
@@ -74,6 +77,7 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `tests/enrich.test.mjs` | Extraction and link-reader tests |
 | `tests/inbox.test.mjs` | Token, email, store and client tests |
 | `tests/guide.test.mjs` | Guide coverage, search and checklist tests |
+| `tests/discover.test.mjs` | Source parsing, dedupe, ranking and endpoint tests |
 | `tests/fixtures/enrich/` | Saved job pages used by the extraction tests |
 
 The README has the full project map and the data/privacy model.

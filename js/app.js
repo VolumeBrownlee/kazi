@@ -31,6 +31,13 @@ import {
   guideTopic, guideTopicsByCategory, guideSearchText, guideTopicIsNew,
   guideUnseenTopics, guideProgress
 } from './guide.js';
+import {
+  DISCOVERY_FEEDS, DISCOVERY_MAX_BOARDS, DISCOVERY_PROVIDERS,
+  normaliseWatchlist, normaliseDiscoverySettings, parseBoardReference,
+  providerLabel, fetchDiscovery, rankDiscovery, readDiscoveryCache,
+  writeDiscoveryCache, clearDiscoveryCache, discoveryItemText, discoverySourceId,
+  deadlineLabel
+} from './discover.js';
 
 import {
   esc, uid, todayISO, nowISO, formatDate, formatDateLong, formatDateTime, formatTime,
@@ -48,6 +55,10 @@ const toastRoot = document.getElementById('toast-root');
 const onboardingRoot = document.getElementById('onboarding-root');
 
 let state = loadState();
+const cachedDiscovery = readDiscoveryCache();
+if (cachedDiscovery) {
+  cachedDiscovery.items = rankDiscovery(cachedDiscovery.items, { profile: state.profile });
+}
 
 const ui = {
   route: null,
@@ -67,7 +78,17 @@ const ui = {
   replyAnalysis: null,
   pendingCapture: null,
   onboardStep: 1,
-  onboardName: ''
+  onboardName: '',
+  discoverItems: cachedDiscovery?.items || [],
+  discoverSources: cachedDiscovery?.sources || [],
+  discoverFetchedAt: cachedDiscovery?.fetchedAt || '',
+  discoverBusy: false,
+  discoverError: '',
+  discoverQuery: '',
+  discoverSource: 'all',
+  discoverSort: 'best',
+  discoverLimit: 24,
+  discoverSourcesOpen: false
 };
 
 const icon = (name, className = '') =>
@@ -263,6 +284,7 @@ function askConfirm({ title, text, confirmLabel = 'Confirm', danger = false, eye
 function activeSection(segments) {
   const root = segments[0] || 'today';
   if (root === 'jobs' || root === 'job') return 'jobs';
+  if (root === 'discover') return 'discover';
   if (root === 'studio') return 'studio';
   if (root === 'calendar') return 'calendar';
   if (root === 'people') return 'people';
@@ -334,6 +356,9 @@ function renderRoute({ scroll = true } = {}) {
     } else if (root === 'jobs') {
       markup = viewJobs();
       title = 'Pipeline';
+    } else if (root === 'discover') {
+      markup = viewDiscover();
+      title = 'Discover';
     } else if (root === 'calendar') {
       markup = viewCalendar();
       title = 'Calendar';
@@ -1114,6 +1139,432 @@ function applyJobFilters() {
     const label = scope.querySelector('[data-scope-label]');
     if (label && activeGroup) label.textContent = `Showing ${activeGroup.label.toLowerCase()}`;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Discover                                                            */
+/* ------------------------------------------------------------------ */
+
+function discoverySourceChoices() {
+  const choices = new Map();
+  for (const source of ui.discoverSources) {
+    if (source?.id) choices.set(source.id, source.label || source.provider || source.id);
+  }
+  for (const item of ui.discoverItems) {
+    const id = discoverySourceId(item);
+    if (id && !choices.has(id)) choices.set(id, item.sourceLabel || item.source || id);
+  }
+  return [...choices].map(([id, label]) => ({ id, label }));
+}
+
+function discoveryItemDuplicate(item) {
+  return isDuplicate({
+    role: item.title,
+    company: item.company,
+    location: item.location,
+    url: item.url
+  }, state.applications);
+}
+
+function discoverySortedItems() {
+  const query = ui.discoverQuery.trim().toLowerCase();
+  const today = todayISO();
+  const items = ui.discoverItems.filter(item => {
+    if (!item || !item.title) return false;
+    if (item.deadline && daysUntil(item.deadline, today) < 0) return false;
+    if (ui.discoverSource !== 'all' && discoverySourceId(item) !== ui.discoverSource) return false;
+    if (query) {
+      const haystack = `${discoveryItemText(item)} ${item.sourceLabel || ''} ${item.source || ''}`;
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+
+  if (ui.discoverSort === 'newest') {
+    items.sort((a, b) => new Date(b.postedAt || 0) - new Date(a.postedAt || 0));
+  } else if (ui.discoverSort === 'deadline') {
+    items.sort((a, b) => {
+      const aDays = a.deadline ? daysUntil(a.deadline, today) : null;
+      const bDays = b.deadline ? daysUntil(b.deadline, today) : null;
+      if (aDays == null && bDays == null) return new Date(b.postedAt || 0) - new Date(a.postedAt || 0);
+      if (aDays == null) return 1;
+      if (bDays == null) return -1;
+      return aDays - bDays;
+    });
+  }
+  return items;
+}
+
+function discoverItemCard(item) {
+  const duplicate = discoveryItemDuplicate(item);
+  const deadline = item.deadline ? deadlineLabel(item.deadline) : '';
+  const deadlineTone = item.deadline && daysUntil(item.deadline) <= 7 ? 'pill--amber' : 'pill--plain';
+  const posted = item.postedAt ? relativeTime(item.postedAt) : '';
+  const meta = [
+    item.location,
+    item.workMode,
+    item.salary
+  ].filter(Boolean);
+  const reasons = (Array.isArray(item.reasons) ? item.reasons.filter(Boolean) : [])
+    .filter(reason => !deadline || reason.toLowerCase() !== deadline.toLowerCase())
+    .filter(reason => !posted || !/^posted\b/i.test(reason))
+    .slice(0, 3);
+  const source = item.sourceLabel || item.source || providerLabel(item.provider);
+  return `
+    <article class="discover-card" data-discover-id="${escAttr(item.id)}">
+      <div class="discover-card-main">
+        <div class="discover-card-copy">
+          <p class="discover-source mono">${esc(source)}${item.company ? ` · ${esc(item.company)}` : ''}</p>
+          <h2 class="discover-role">${item.url
+            ? `<a href="${escAttr(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>`
+            : esc(item.title)}</h2>
+          ${meta.length ? `<p class="discover-meta">${esc(meta.join(' · '))}</p>` : ''}
+        </div>
+        <div class="discover-card-action">
+          ${duplicate.duplicate
+            ? `<a class="btn btn-outline btn-sm" href="#/jobs/${escAttr(duplicate.existing.id)}">${icon('check')} In pipeline</a>`
+            : `<button class="btn btn-outline btn-sm" type="button" data-action="discover-capture" data-id="${escAttr(item.id)}">${icon('plus')} Review &amp; capture</button>`}
+        </div>
+      </div>
+      <div class="discover-tags">
+        ${deadline ? `<span class="pill ${deadlineTone}">${icon('clock')} ${esc(deadline)}</span>` : ''}
+        ${posted ? `<span class="pill pill--plain">${esc(posted)}</span>` : ''}
+        ${reasons.map(reason => `<span class="discover-reason">${esc(reason)}</span>`).join('')}
+      </div>
+      ${item.description ? `<p class="discover-snippet">${esc(truncate(item.description, 220))}</p>` : ''}
+      <div class="discover-card-foot">
+        ${item.url ? `<a class="text-link" href="${escAttr(item.url)}" target="_blank" rel="noopener noreferrer">${icon('external')} Open the original advert</a>` : ''}
+        ${duplicate.duplicate ? `<span class="discover-dup">Already in your pipeline</span>` : ''}
+      </div>
+    </article>`;
+}
+
+function discoverResultsHTML() {
+  const items = discoverySortedItems();
+  const shown = items.slice(0, ui.discoverLimit);
+  if (!ui.discoverItems.length) {
+    if (ui.discoverBusy) {
+      return `<div class="discover-loading" role="status">${icon('rotate')}<p>Checking the public sources you chose. This can take a few seconds.</p></div>`;
+    }
+    if (!ui.discoverFetchedAt) {
+      return emptyState({
+        iconName: 'search',
+        title: 'No sources checked yet',
+        text: 'Choose public feeds or add a company watchlist below, then press Check public sources. Kazi never checks in the background.',
+        action: '<button class="btn btn-primary btn-sm" type="button" data-action="discover-refresh">Check public sources</button>'
+      });
+    }
+    if (ui.discoverError) {
+      return emptyState({
+        iconName: 'alert',
+        title: 'The sources did not answer',
+        text: ui.discoverError,
+        action: '<button class="btn btn-outline btn-sm" type="button" data-action="discover-refresh">Try again</button>'
+      });
+    }
+    return emptyState({
+      iconName: 'search',
+      title: 'No open roles came back',
+      text: 'The sources answered, but nothing matched this time. Try again later, or add another watchlist.',
+      action: '<button class="btn btn-outline btn-sm" type="button" data-action="discover-refresh">Check again</button>'
+    });
+  }
+  if (!items.length) {
+    return emptyState({
+      iconName: 'search',
+      title: 'No roles match',
+      text: 'Try a different search, source or sort. Closed deadlines are hidden automatically.',
+      action: '<button class="btn btn-outline btn-sm" type="button" data-action="discover-clear-filters">Clear filters</button>'
+    });
+  }
+  return `
+    ${shown.map(discoverItemCard).join('')}
+    ${items.length > shown.length ? `
+      <div class="discover-more">
+        <button class="btn btn-outline btn-sm" type="button" data-action="discover-show-more">Show ${Math.min(24, items.length - shown.length)} more</button>
+        <span class="tiny muted">${shown.length} of ${items.length}</span>
+      </div>` : ''}`;
+}
+
+function renderDiscoverResults() {
+  const target = document.getElementById('discover-results');
+  if (target) target.innerHTML = discoverResultsHTML();
+  const items = discoverySortedItems();
+  const count = document.getElementById('discover-count');
+  if (count) {
+    count.textContent = ui.discoverItems.length ? `${pl(items.length, 'role')} shown` : '';
+  }
+  const status = document.getElementById('discover-status');
+  if (status) {
+    status.textContent = ui.discoverBusy
+      ? 'Checking selected sources.'
+      : ui.discoverFetchedAt
+        ? `Last checked ${relativeTime(ui.discoverFetchedAt)}.`
+        : 'Not checked yet.';
+  }
+}
+
+async function refreshDiscovery() {
+  if (ui.discoverBusy) return;
+  const settings = normaliseDiscoverySettings(state.settings.discovery);
+  if (!settings.feeds.length && !settings.watchlists.length) {
+    toast('Choose a public feed or add a watchlist first.', 'error');
+    return;
+  }
+  ui.discoverBusy = true;
+  ui.discoverError = '';
+  renderRoute({ scroll: false });
+
+  const result = await fetchDiscovery(settings);
+  ui.discoverBusy = false;
+
+  if (!result.ok) {
+    if (result.error !== 'aborted') {
+      ui.discoverError = result.message;
+      toast(result.message, 'error');
+    }
+    renderRoute({ scroll: false });
+    return;
+  }
+
+  ui.discoverItems = rankDiscovery(result.items, { profile: state.profile });
+  ui.discoverSources = result.sources;
+  ui.discoverFetchedAt = result.fetchedAt;
+  writeDiscoveryCache({
+    items: ui.discoverItems,
+    sources: ui.discoverSources,
+    fetchedAt: ui.discoverFetchedAt
+  });
+  renderRoute({ scroll: false });
+
+  const failed = result.sources.filter(source => source.status !== 'ok');
+  if (failed.length) {
+    toast(`${pl(result.sources.length - failed.length, 'source')} answered. ${failed.length} could not be reached; the rest are below.`, 'error');
+  } else if (!ui.discoverItems.length) {
+    toast('The sources answered, but no open roles came back this time.');
+  } else {
+    toast(`Checked ${pl(result.sources.length, 'source')}. ${pl(ui.discoverItems.length, 'open role')} found.`);
+  }
+}
+
+function submitWatchlist(form) {
+  const data = formValues(form);
+  const parsed = parseBoardReference(data.reference, data.provider);
+  if (parsed.error) {
+    toast(parsed.error, 'error');
+    const input = form.querySelector('[name="reference"]');
+    if (input) input.focus();
+    return;
+  }
+
+  const watch = normaliseWatchlist({
+    provider: parsed.provider,
+    slug: parsed.slug,
+    label: `${providerLabel(parsed.provider)} · ${parsed.slug}`
+  });
+  if (!watch) {
+    toast('That watchlist could not be read.', 'error');
+    return;
+  }
+
+  const current = normaliseDiscoverySettings(state.settings.discovery);
+  if (current.watchlists.some(item => item.provider === watch.provider && item.slug.toLowerCase() === watch.slug.toLowerCase())) {
+    toast('That company board is already on your watchlist.', 'error');
+    return;
+  }
+  if (current.watchlists.length >= DISCOVERY_MAX_BOARDS) {
+    toast(`Keep up to ${DISCOVERY_MAX_BOARDS} watchlists. Remove one before adding another.`, 'error');
+    return;
+  }
+
+  state.settings.discovery = normaliseDiscoverySettings({
+    ...current,
+    watchlists: [...current.watchlists, watch]
+  });
+  saveState(state);
+  renderRoute({ scroll: false });
+  toast('Watchlist added. Press Check public sources to bring its roles in.');
+}
+
+function removeWatchlist(id) {
+  const current = normaliseDiscoverySettings(state.settings.discovery);
+  const watch = current.watchlists.find(item => item.id === id);
+  if (!watch) return;
+  state.settings.discovery = normaliseDiscoverySettings({
+    ...current,
+    watchlists: current.watchlists.filter(item => item.id !== id)
+  });
+  const sourceId = `board:${watch.provider}:${watch.slug}`;
+  ui.discoverItems = ui.discoverItems.filter(item => discoverySourceId(item) !== sourceId);
+  ui.discoverSources = ui.discoverSources.filter(item => item.id !== sourceId);
+  if (ui.discoverItems.length) {
+    writeDiscoveryCache({
+      items: ui.discoverItems,
+      sources: ui.discoverSources,
+      fetchedAt: ui.discoverFetchedAt || nowISO()
+    });
+  } else {
+    clearDiscoveryCache();
+    ui.discoverFetchedAt = '';
+  }
+  saveState(state);
+  renderRoute({ scroll: false });
+  toast('Watchlist removed. Its roles are gone from this check.');
+}
+
+function toggleDiscoveryFeed(feedId, enabled) {
+  const current = normaliseDiscoverySettings(state.settings.discovery);
+  const feeds = enabled
+    ? [...new Set([...current.feeds, feedId])]
+    : current.feeds.filter(feed => feed !== feedId);
+  state.settings.discovery = normaliseDiscoverySettings({ ...current, feeds });
+  if (!enabled) {
+    const sourceId = `feed:${feedId}`;
+    ui.discoverItems = ui.discoverItems.filter(item => discoverySourceId(item) !== sourceId);
+    ui.discoverSources = ui.discoverSources.filter(item => item.id !== sourceId);
+    if (ui.discoverItems.length) {
+      writeDiscoveryCache({
+        items: ui.discoverItems,
+        sources: ui.discoverSources,
+        fetchedAt: ui.discoverFetchedAt || nowISO()
+      });
+    } else {
+      clearDiscoveryCache();
+      ui.discoverFetchedAt = '';
+    }
+  }
+  saveState(state);
+  renderRoute({ scroll: false });
+}
+
+function viewDiscover() {
+  const settings = normaliseDiscoverySettings(state.settings.discovery);
+  const sources = discoverySourceChoices();
+  if (ui.discoverSource !== 'all' && !sources.some(source => source.id === ui.discoverSource)) {
+    ui.discoverSource = 'all';
+  }
+  const okSources = ui.discoverSources.filter(source => source.status === 'ok').length;
+  const failedSources = ui.discoverSources.filter(source => source.status !== 'ok');
+  const count = discoverySortedItems().length;
+
+  return `
+    <div class="page page--discover">
+      <header class="page-head">
+        <div class="page-head-copy">
+          <p class="eyebrow"><span class="dot"></span>Look outward</p>
+          <h1 class="page-title">Discover</h1>
+          <p class="page-lede">Public roles, one calm list. Check the sources you choose; capture only what you want to pursue.</p>
+        </div>
+        <div class="head-actions">
+          ${ui.discoverItems.length ? `<span class="page-count">${pl(ui.discoverItems.length, 'role')}</span>` : ''}
+          <button class="btn btn-primary" type="button" data-action="discover-refresh" ${ui.discoverBusy ? 'disabled' : ''}>
+            ${icon(ui.discoverBusy ? 'rotate' : 'search')} ${ui.discoverBusy ? 'Checking…' : 'Check public sources'}
+          </button>
+          ${helpLink('discover', 'How discovery works')}
+        </div>
+      </header>
+
+      <div class="discover-checkline">
+        <span class="mono" id="discover-status" aria-live="polite">${ui.discoverBusy
+          ? 'Checking selected sources.'
+          : ui.discoverFetchedAt
+            ? `Last checked ${esc(relativeTime(ui.discoverFetchedAt))}.`
+            : 'Not checked yet.'}</span>
+        <span class="discover-privacy">${icon('shield')} Only the sources you choose, only when you press the button.</span>
+      </div>
+
+      ${ui.discoverError && !ui.discoverItems.length ? `<div class="form-note form-note--warn discover-error" role="alert">${icon('alert')}<span>${esc(ui.discoverError)}</span></div>` : ''}
+      ${failedSources.length && ui.discoverItems.length ? `<details class="discover-failed"><summary>${icon('alert')} ${failedSources.length} source${failedSources.length === 1 ? '' : 's'} could not be reached</summary><ul>${failedSources.map(source => `<li><strong>${esc(source.label)}</strong> ${esc(source.message || 'did not answer')}</li>`).join('')}</ul></details>` : ''}
+
+      <div class="discover-tools">
+        <label class="discover-search">
+          ${icon('search')}
+          <input id="discover-search" type="search" value="${escAttr(ui.discoverQuery)}" placeholder="Search roles, companies, places…" autocomplete="off" aria-label="Search discovered jobs">
+        </label>
+        <select class="toolbar-select" id="discover-source" aria-label="Filter by source">
+          <option value="all" ${ui.discoverSource === 'all' ? 'selected' : ''}>All sources</option>
+          ${sources.map(source => `<option value="${escAttr(source.id)}" ${ui.discoverSource === source.id ? 'selected' : ''}>${esc(source.label)}</option>`).join('')}
+        </select>
+        <select class="toolbar-select" id="discover-sort" aria-label="Sort discovered jobs">
+          <option value="best" ${ui.discoverSort === 'best' ? 'selected' : ''}>Best match</option>
+          <option value="deadline" ${ui.discoverSort === 'deadline' ? 'selected' : ''}>Closing soon</option>
+          <option value="newest" ${ui.discoverSort === 'newest' ? 'selected' : ''}>Newest</option>
+        </select>
+        <span class="discover-count mono" id="discover-count">${ui.discoverItems.length ? `${pl(count, 'role')} shown` : ''}</span>
+      </div>
+
+      <div id="discover-results" class="discover-results">${discoverResultsHTML()}</div>
+
+      <details class="discover-sources" ${ui.discoverFetchedAt ? '' : 'open'}>
+        <summary>
+          <span>${icon('filter')} Sources and watchlists</span>
+          <span class="mono">${pl(settings.feeds.length, 'feed')} · ${pl(settings.watchlists.length, 'watchlist')}</span>
+        </summary>
+        <div class="discover-sources-body">
+          <section class="discover-source-group" aria-labelledby="discover-feeds-title">
+            <div class="discover-group-head">
+              <h2 id="discover-feeds-title">Public feeds</h2>
+              <p>No key or account. Turn a feed off to remove its roles from this check.</p>
+            </div>
+            <div class="discover-feed-list">
+              ${DISCOVERY_FEEDS.map(feed => {
+                const checked = settings.feeds.includes(feed.id);
+                return `
+                  <label class="discover-feed">
+                    <input type="checkbox" data-discover-feed="${escAttr(feed.id)}" ${checked ? 'checked' : ''}>
+                    <span class="discover-feed-copy">
+                      <strong>${esc(feed.label)}</strong>
+                      <span>${esc(feed.copy)}</span>
+                    </span>
+                    ${checked ? '<span class="tag">On</span>' : '<span class="tag">Off</span>'}
+                  </label>`;
+              }).join('')}
+            </div>
+          </section>
+
+          <section class="discover-source-group" aria-labelledby="discover-watch-title">
+            <div class="discover-group-head">
+              <h2 id="discover-watch-title">Company watchlists</h2>
+              <p>Paste a public board link from Greenhouse, Lever, Ashby, Workable or SmartRecruiters. The list stays on this device.</p>
+            </div>
+            ${settings.watchlists.length ? `
+              <ul class="discover-watch-list">
+                ${settings.watchlists.map(watch => `
+                  <li>
+                    <span class="discover-watch-copy"><strong>${esc(watch.label)}</strong><span>${esc(providerLabel(watch.provider))} · ${esc(watch.slug)}</span></span>
+                    <button class="btn btn-ghost btn-sm" type="button" data-action="discover-watch-remove" data-id="${escAttr(watch.id)}" aria-label="Remove ${escAttr(watch.label)}">${icon('trash')} Remove</button>
+                  </li>`).join('')}
+              </ul>` : '<p class="tiny muted">No watchlists yet. Add one below.</p>'}
+            <form class="discover-watch-form" data-form="discover-watch">
+              <div class="field">
+                <label class="field-label" for="discover-provider">Board provider</label>
+                <select class="select" id="discover-provider" name="provider">
+                  ${Object.entries(DISCOVERY_PROVIDERS).map(([id, provider]) => `<option value="${escAttr(id)}">${esc(provider.label)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field discover-watch-reference">
+                <label class="field-label" for="discover-reference">Board link or company name</label>
+                <input class="input" id="discover-reference" name="reference" placeholder="https://boards.greenhouse.io/company" autocomplete="off">
+                <span class="field-hint">A full board link sets the provider for you.</span>
+              </div>
+              <button class="btn btn-outline btn-sm" type="submit">${icon('plus')} Add watchlist</button>
+            </form>
+          </section>
+
+          <section class="discover-forward" aria-labelledby="discover-forward-title">
+            <span class="discover-forward-icon">${icon('inbox')}</span>
+            <div>
+              <h2 id="discover-forward-title">BrighterMonday, Fuzu, LinkedIn and Indeed alerts</h2>
+              <p>These sites do not offer a public jobs API. Forward their alert emails to your private Kazi inbox, then press Check email in Settings or Capture. No scraping and no mailbox access.</p>
+              <div class="data-actions" style="padding-top:8px">
+                <a class="btn btn-ghost btn-sm" href="#/settings">${icon('mail')} Set up forwarded email</a>
+                <a class="text-link" href="#/guide/email">Read the email guide ${icon('arrow-right')}</a>
+              </div>
+            </div>
+          </section>
+        </div>
+      </details>
+    </div>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2851,6 +3302,7 @@ function viewSettings() {
 
 function viewMore() {
   const links = [
+    { href: '#/discover', iconName: 'search', title: 'Discover', copy: 'Public roles and watchlists' },
     { href: '#/calendar', iconName: 'calendar', title: 'Calendar', copy: 'Deadlines and interviews' },
     { href: '#/people', iconName: 'users', title: 'People', copy: 'Recruiters and contacts' },
     { href: '#/insights', iconName: 'chart', title: 'Insights', copy: 'Rates, sources and progress' },
@@ -3158,42 +3610,45 @@ function selectOptions(values, selected) {
   return values.map(value => `<option value="${escAttr(value)}" ${selected === value ? 'selected' : ''}>${esc(value)}</option>`).join('');
 }
 
-function captureFieldsHTML() {
+function captureFieldsHTML(values = {}) {
+  const value = key => escAttr(values[key] || '');
+  const tags = Array.isArray(values.tags) ? values.tags.join(', ') : String(values.tags || '');
+  const workMode = String(values.workMode || '');
   return `
     <div class="form-grid">
-      <div class="field"><label class="field-label">Role <span class="req">*</span></label><input class="input" id="capture-role" name="role" placeholder="Monitoring & Evaluation Officer"></div>
-      <div class="field"><label class="field-label">Company <span class="req">*</span></label><input class="input" id="capture-company" name="company" placeholder="Savanna Health Initiative"></div>
-      <div class="field"><label class="field-label">Deadline</label><input class="input" id="capture-deadline" name="deadline" type="date"></div>
+      <div class="field"><label class="field-label">Role <span class="req">*</span></label><input class="input" id="capture-role" name="role" value="${value('role')}" placeholder="Monitoring & Evaluation Officer"></div>
+      <div class="field"><label class="field-label">Company <span class="req">*</span></label><input class="input" id="capture-company" name="company" value="${value('company')}" placeholder="Savanna Health Initiative"></div>
+      <div class="field"><label class="field-label">Deadline</label><input class="input" id="capture-deadline" name="deadline" type="date" value="${value('deadline')}"></div>
       <div class="field"><label class="field-label">Stage</label><select class="select" name="status"><option value="captured">Captured — needs review</option><option value="to_apply">To apply</option><option value="applied">Applied</option></select></div>
       <div class="field"><label class="field-label">Next step date</label><input class="input" name="nextActionDate" type="date"></div>
       <div class="field span-2"><label class="field-label">Next step</label><input class="input" name="nextAction" placeholder="Review the advert and tailor your CV"></div>
     </div>
 
-    <details class="capture-more">
+    <details class="capture-more"${values.openMore ? ' open' : ''}>
       <summary>
         <span>More detail</span>
         <span class="mono capture-more-hint">Optional<span class="summary-plus" aria-hidden="true"></span></span>
       </summary>
       <div class="form-grid">
         <div class="field"><label class="field-label">Deadline time</label><input class="input" id="capture-deadline-time" name="deadlineTime" type="time"></div>
-        <div class="field"><label class="field-label">Source</label><input class="input" id="capture-source" name="source" list="source-list" placeholder="WhatsApp"><datalist id="source-list"><option value="WhatsApp"><option value="LinkedIn"><option value="Email"><option value="Referral"><option value="ReliefWeb"><option value="BrighterMonday"><option value="Direct"></datalist></div>
-        <div class="field span-2"><label class="field-label">Link</label><input class="input" id="capture-url" name="url" type="url" placeholder="https://…"></div>
-        <div class="field"><label class="field-label">Application email</label><input class="input" id="capture-email" name="applicationEmail" type="email" placeholder="jobs@company.com"></div>
+        <div class="field"><label class="field-label">Source</label><input class="input" id="capture-source" name="source" value="${value('source')}" list="source-list" placeholder="WhatsApp"><datalist id="source-list"><option value="WhatsApp"><option value="LinkedIn"><option value="Email"><option value="Referral"><option value="ReliefWeb"><option value="UNDP"><option value="Greenhouse"><option value="Lever"><option value="Ashby"><option value="Workable"><option value="SmartRecruiters"><option value="BrighterMonday"><option value="Direct"></datalist></div>
+        <div class="field span-2"><label class="field-label">Link</label><input class="input" id="capture-url" name="url" type="url" value="${value('url')}" placeholder="https://…"></div>
+        <div class="field"><label class="field-label">Application email</label><input class="input" id="capture-email" name="applicationEmail" type="email" value="${value('applicationEmail')}" placeholder="jobs@company.com"></div>
         <div class="field"><label class="field-label">Priority</label><select class="select" name="priority"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></div>
-        <div class="field"><label class="field-label">Location</label><input class="input" id="capture-location" name="location" placeholder="Kampala, Uganda"></div>
-        <div class="field"><label class="field-label">Work mode</label><select class="select" name="workMode"><option value="">Not set</option><option value="On-site">On-site</option><option value="Hybrid">Hybrid</option><option value="Remote">Remote</option></select></div>
-        <div class="field"><label class="field-label">Salary</label><input class="input" id="capture-salary" name="salary" placeholder="UGX 3.5M monthly"></div>
-        <div class="field"><label class="field-label">Tags</label><input class="input" id="capture-tags" name="tags" placeholder="Data & research, Urgent"></div>
+        <div class="field"><label class="field-label">Location</label><input class="input" id="capture-location" name="location" value="${value('location')}" placeholder="Kampala, Uganda"></div>
+        <div class="field"><label class="field-label">Work mode</label><select class="select" name="workMode"><option value="">Not set</option><option value="On-site" ${workMode === 'On-site' ? 'selected' : ''}>On-site</option><option value="Hybrid" ${workMode === 'Hybrid' ? 'selected' : ''}>Hybrid</option><option value="Remote" ${workMode === 'Remote' ? 'selected' : ''}>Remote</option></select></div>
+        <div class="field"><label class="field-label">Salary</label><input class="input" id="capture-salary" name="salary" value="${value('salary')}" placeholder="UGX 3.5M monthly"></div>
+        <div class="field"><label class="field-label">Tags</label><input class="input" id="capture-tags" name="tags" value="${escAttr(tags)}" placeholder="Data & research, Urgent"></div>
         <div class="field"><label class="field-label">Contact name</label><input class="input" name="contactName" placeholder="Grace Namusoke"></div>
         <div class="field"><label class="field-label">Contact email</label><input class="input" name="contactEmail" type="email" placeholder="grace@company.com"></div>
         <div class="field"><label class="field-label">Contact phone</label><input class="input" name="contactPhone" type="tel" placeholder="+256 …"></div>
-        <div class="field span-2"><label class="field-label">Notes</label><input class="input" name="notes" placeholder="Anything worth remembering"></div>
-        <div class="field span-2"><label class="field-label">Original message / job description</label><textarea class="textarea" id="capture-description" name="jobDescription" style="min-height:120px" placeholder="Paste the full advert or keep the original message here."></textarea></div>
+        <div class="field span-2"><label class="field-label">Notes</label><input class="input" name="notes" value="${value('notes')}" placeholder="Anything worth remembering"></div>
+        <div class="field span-2"><label class="field-label">Original message / job description</label><textarea class="textarea" id="capture-description" name="jobDescription" style="min-height:120px" placeholder="Paste the full advert or keep the original message here.">${esc(values.jobDescription || '')}</textarea></div>
       </div>
     </details>`;
 }
 
-function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = true } = {}) {
+function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = true, prefill = null } = {}) {
   ui.sharedFiles = files;
   const sharedNames = files.map(file => file.name).join(', ');
   openModal({
@@ -3243,7 +3698,7 @@ function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = tr
 
         <div>
           <div class="capture-step">Check the details</div>
-          ${captureFieldsHTML()}
+          ${captureFieldsHTML(prefill || {})}
         </div>
       </form>`,
     footer: `
@@ -3255,7 +3710,9 @@ function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = tr
   ui.captureBatch = [];
   syncCaptureLinks();
 
-  if (autoParse && text.trim()) {
+  if (prefill) {
+    document.getElementById('capture-role')?.focus({ preventScroll: true });
+  } else if (autoParse && text.trim()) {
     window.requestAnimationFrame(() => {
       const textarea = document.getElementById('capture-text');
       if (textarea && textarea.value.trim().length > 10) runCaptureParse();
@@ -4384,6 +4841,51 @@ async function handleAction(action, element) {
     case 'capture':
       openCaptureModal({ tab: element.dataset.tab || 'paste' });
       return;
+    case 'discover-refresh':
+      await refreshDiscovery();
+      return;
+    case 'discover-capture': {
+      const item = ui.discoverItems.find(entry => entry.id === id);
+      if (!item) {
+        toast('That role is no longer in this check. Run it again to refresh the list.', 'error');
+        return;
+      }
+      if (discoveryItemDuplicate(item).duplicate) {
+        toast('That role is already in your pipeline.', 'error');
+        return;
+      }
+      openCaptureModal({
+        tab: 'manual',
+        autoParse: false,
+        prefill: {
+          role: item.title,
+          company: item.company,
+          deadline: item.deadline || '',
+          source: item.source || providerLabel(item.provider),
+          url: item.url || '',
+          location: item.location || '',
+          workMode: item.workMode || '',
+          salary: item.salary || '',
+          jobDescription: item.description || '',
+          openMore: true
+        }
+      });
+      return;
+    }
+    case 'discover-watch-remove':
+      removeWatchlist(id);
+      return;
+    case 'discover-show-more':
+      ui.discoverLimit += 24;
+      renderDiscoverResults();
+      return;
+    case 'discover-clear-filters':
+      ui.discoverQuery = '';
+      ui.discoverSource = 'all';
+      ui.discoverSort = 'best';
+      ui.discoverLimit = 24;
+      renderRoute({ scroll: false });
+      return;
     case 'search-jump':
       navigate('#/jobs');
       window.setTimeout(() => document.getElementById('jobs-search')?.focus(), 180);
@@ -5443,6 +5945,7 @@ function handleSubmit(event) {
   const kind = form.dataset.form;
   const run = async () => {
     if (kind === 'capture') return submitCapture(form);
+    if (kind === 'discover-watch') return submitWatchlist(form);
     if (kind === 'edit-job') return submitEdit(form);
     if (kind === 'reply') return submitReply(form);
     if (kind === 'tailor') return submitTailor(form);
@@ -5459,6 +5962,25 @@ function handleSubmit(event) {
 async function handleChange(event) {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+
+  if (target.matches('[data-discover-feed]')) {
+    toggleDiscoveryFeed(target.dataset.discoverFeed, target.checked);
+    return;
+  }
+
+  if (target.id === 'discover-source') {
+    ui.discoverSource = target.value || 'all';
+    ui.discoverLimit = 24;
+    renderDiscoverResults();
+    return;
+  }
+
+  if (target.id === 'discover-sort') {
+    ui.discoverSort = target.value || 'best';
+    ui.discoverLimit = 24;
+    renderDiscoverResults();
+    return;
+  }
 
   if (target.matches('[data-change="app-status"]')) {
     const app = getApplication(state, target.dataset.id);
@@ -5587,6 +6109,12 @@ function handleInput(event) {
   if (!(target instanceof HTMLElement)) return;
   if (target.id === 'jobs-search') {
     applyJobFilters();
+    return;
+  }
+  if (target.id === 'discover-search') {
+    ui.discoverQuery = target.value;
+    ui.discoverLimit = 24;
+    renderDiscoverResults();
     return;
   }
   if (target.id === 'guide-search') {

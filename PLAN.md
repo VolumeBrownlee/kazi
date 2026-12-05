@@ -96,7 +96,7 @@ Single versioned object in `localStorage` under `kazi.state.v1`:
 - `profile`: identity, summary, skills, experience, education, projects.
 - `applications[]`: role, company, status, dates, source, description, notes, contacts, timeline, documents, intent, archived flag.
 - `cvs[]`, `covers[]`: editable documents with job linkage and timestamps.
-- `settings`: reminders, default view, demo banner, inbox token and seen message ids.
+- `settings`: reminders, default view, demo banner, inbox token and seen message ids, plus discovery feed choices and local watchlists.
 - Derived data (attention items, analytics, calendar events, contacts) is computed from state rather than stored twice.
 
 ### Files
@@ -109,7 +109,7 @@ The worker precaches the shell and uses network-first for same-origin GETs, fall
 `parse.js` is pure and covered by tests. It avoids network services and language models, which keeps the app offline and private. Parsing is heuristic and always editable.
 
 ### Privacy
-No third-party scripts, fonts, analytics or external requests. The token inbox stores only labelled emails, keyed by a hash of the token, for at most 14 days; it is not a general mailbox. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
+No third-party scripts, fonts, analytics or external requests. The token inbox stores only labelled emails, keyed by a hash of the token, for at most 14 days; it is not a general mailbox. Discovery fetches only selected, fixed public sources when the person presses the button; watchlists and results stay in the browser. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
 
 ## 5. Roadmap
 
@@ -137,6 +137,16 @@ No third-party scripts, fonts, analytics or external requests. The token inbox s
 - Provider-specific parsing for common ATS emails.
 
 Email capture is opt-in and clearly separated from the local-only core. The token inbox stores only forwarded messages, expires them after 14 days and never receives full mailbox access.
+
+### 0.35 — Public discovery (Phase 2, delivered)
+- **Source mix: East Africa first, no keys.** ReliefWeb RSS and UNDP RSS ship first. Public ATS boards add Greenhouse, Lever, Ashby, Workable and SmartRecruiters. BrighterMonday, Fuzu, LinkedIn and Indeed arrive as forwarded alerts through the existing token inbox, not scrapers.
+- **Normalised shape.** Every source produces `id`, `provider`, `kind` (`feed` or `board`), `sourceId`, `title`, `company`, `location`, `workMode`, `remote`, `salary`, `deadline`, `postedAt`, `description`, `url` and an `eastAfrica` hint. Descriptions are capped at 4,000 characters and boards at 30 roles.
+- **`POST /api/discover` contract.** The browser sends `{ feeds: string[], boards: [{ provider, slug, label }] }`. The endpoint validates provider names and slugs, fetches fixed allowlisted URLs in parallel, applies per-source time and byte limits, and returns `{ ok, items, sources, fetchedAt }`. A failed board or feed becomes an error entry in `sources`; the rest still return. Request bodies are capped at 16 KB and rate-limited per IP in memory. No request body, watchlist, result or token is stored or logged.
+- **Local watchlists.** `settings.discovery` holds enabled feed ids and up to eight watchlists (`provider`, `slug`, `label`, `addedAt`). They live in `localStorage` and are sent only as identifiers when a check runs. Results cache in `sessionStorage` for six hours for that tab.
+- **Dedupe and ranking in the browser.** Canonical URLs and company/role/location keys collapse repeats. Ranking favours East Africa, near deadlines, profile terms, remote work and freshness; roles whose deadline has passed are hidden. No ranking data leaves the device.
+- **Review before capture.** **Review & capture** opens the normal capture form with the public fields prefilled. The person edits and saves; Kazi never auto-submits, prefills an employer form or applies on their behalf.
+- **Deferred with reasons.** Adzuna covers South Africa only and imposes card, attribution and call limits; Jooble has no Kenya or Uganda coverage and uses per-country keys; Freehire charges for public display and hides original links; Careerjet's redirect model conflicts with direct capture. UN Careers is bot-protected in this environment.
+- **Non-goals.** No scraping, no cloud browser, no auto-apply, no account requirement, no background polling of sources.
 
 ### 0.4 — Multi-device
 - Optional hosted account and end-to-end encrypted sync.
@@ -174,7 +184,7 @@ Email capture is opt-in and clearly separated from the local-only core. The toke
 
 ## 8. Testing
 
-- `npm test` — parser unit tests (14 assertions).
+- `npm test` — parser, enrichment, inbox, guide and discovery tests.
 - Manual smoke tests: onboarding demo, pipeline list/board/search/filter, job detail, status changes, edit, reply analysis, CV tailoring, CV/cover autosave, profile/master CV sync, calendar navigation/export, studio, insights, people, settings, capture, CSV import, backup/restore, reset, print, share target, offline reload, archive/restore, delete, notification fallback.
 - Responsive checks at 390, 360 and 320 px across all primary routes.
 - Lighthouse accessibility, best practices and SEO audits.

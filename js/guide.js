@@ -4,7 +4,7 @@
    ships, bump GUIDE_VERSION and add a release entry. The guide page, the
    Today path and What's New all read from this module. */
 
-export const GUIDE_VERSION = 1;
+export const GUIDE_VERSION = 2;
 
 export const GUIDE_RELEASES = [
   {
@@ -12,6 +12,12 @@ export const GUIDE_RELEASES = [
     date: '2026-12-04',
     title: 'The complete Kazi guide',
     summary: 'Every current screen and workflow now has a topic, a start-here path and a home for future updates.'
+  },
+  {
+    version: 2,
+    date: '2026-12-04',
+    title: 'Discover public roles',
+    summary: 'Check public job feeds and company watchlists in one ranked list, then review a role before you capture it.'
   }
 ];
 
@@ -20,6 +26,11 @@ export const GUIDE_CATEGORIES = [
     id: 'start',
     label: 'Start here',
     copy: 'Set up, install and understand the privacy model.'
+  },
+  {
+    id: 'find',
+    label: 'Find work',
+    copy: 'Public roles and alerts, without scraping or auto-applying.'
   },
   {
     id: 'capture',
@@ -85,14 +96,14 @@ export const GUIDE_TOPICS = [
   {
     id: 'privacy',
     category: 'start',
-    version: 1,
+    version: 2,
     icon: 'shield',
     title: 'Know what stays private',
     summary: 'Kazi is designed to work without an account. Most actions never leave the device; the few that do are always chosen by you.',
     steps: [
       'Applications, CVs, covers, notes and attachments live in this browser, in localStorage and IndexedDB.',
       'There is no account, analytics, tracking pixel, third-party font or CDN.',
-      'Read links sends only the URLs you select. Read with AI sends only the text you choose. Check email reads only your private token inbox.',
+      'Read links sends only the URLs you select. Read with AI sends only the text you choose. Check email reads only your private token inbox. Discover checks only the public sources you choose, when you press the button.',
       'AI is off by default. Every local feature keeps working if it is unavailable.',
       'A JSON backup contains everything, including attachments. It is not encrypted, so treat it like a password.'
     ],
@@ -100,6 +111,25 @@ export const GUIDE_TOPICS = [
     route: '#/settings',
     routeLabel: 'Open Settings',
     keywords: ['privacy', 'local', 'storage', 'backup', 'tracking', 'account', 'data']
+  },
+  {
+    id: 'discover',
+    category: 'find',
+    version: 2,
+    icon: 'search',
+    title: 'Discover public roles',
+    summary: 'Check public job feeds and company watchlists in one ranked list. You still review and capture every role yourself.',
+    steps: [
+      'Open Discover from the sidebar, or More on a phone. Choose the public feeds you want: ReliefWeb and UNDP start with East Africa.',
+      'Add a company watchlist by pasting a public board link from Greenhouse, Lever, Ashby, Workable or SmartRecruiters. Watchlists stay on this device.',
+      'Press Check public sources. Kazi fetches only those sources, once, and shows which answered. Nothing refreshes in the background.',
+      'Search, filter by source, or sort by best match, closing soon or newest. Closed deadlines are hidden.',
+      'Press Review & capture on a role. Kazi fills the capture form from the public advert; check it before saving. It never applies for you.'
+    ],
+    tip: 'BrighterMonday, Fuzu, LinkedIn and Indeed do not offer a public jobs API. Forward their alert emails to your private token inbox instead; Kazi does not scrape them.',
+    route: '#/discover',
+    routeLabel: 'Open Discover',
+    keywords: ['discover', 'public jobs', 'reliefweb', 'undp', 'watchlist', 'greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'alerts', 'search']
   },
   {
     id: 'capture',
@@ -312,7 +342,7 @@ export const GUIDE_TOPICS = [
   {
     id: 'email',
     category: 'data',
-    version: 1,
+    version: 2,
     icon: 'inbox',
     title: 'Bring in job alerts by email',
     summary: 'Kazi can pull job alerts from Gmail without your password, using a private token inbox and a small script you run yourself.',
@@ -321,7 +351,8 @@ export const GUIDE_TOPICS = [
       'Open script.google.com, create a project and paste in the Kazi Gmail bridge.',
       'Add KAZI_URL and KAZI_TOKEN in Script Properties, then run setup once and approve Gmail access.',
       'Label the job-alert emails you want with Kazi. The script checks every 15 minutes and sends only those messages.',
-      'In Kazi, press Check email. Review the email, read its links and add the jobs you want.'
+      'In Kazi, press Check email. Review the email, read its links and add the jobs you want.',
+      'Use this for BrighterMonday, Fuzu, LinkedIn and Indeed alerts. Those sites have no public jobs API; forwarding is the supported path.'
     ],
     tip: 'The token is a password. Emails expire after 14 days; Kazi never scans your whole mailbox or checks in the background.',
     route: '#/settings',

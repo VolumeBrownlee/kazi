@@ -82,7 +82,7 @@ test('every category is populated and every current feature area is covered', ()
   }
   const ids = topicIds();
   for (const required of [
-    'start', 'install', 'privacy', 'capture', 'pipeline', 'job', 'replies',
+    'start', 'install', 'privacy', 'discover', 'capture', 'pipeline', 'job', 'replies',
     'profile', 'cv-studio', 'cover-letters', 'today', 'calendar', 'people',
     'insights', 'email', 'ai', 'backup', 'settings'
   ]) {
