@@ -13,8 +13,11 @@ import {
 } from '../js/discover.js';
 import {
   parseAtsPayload,
+  parseJobwebFeed,
   parseReliefWebFeed,
-  parseUndpFeed
+  parseUndpFeed,
+  feedLimit,
+  feedUrl
 } from '../api/_discover.js';
 
 const NOW = new Date('2026-12-04T09:00:00.000Z');
@@ -52,6 +55,22 @@ const undpXml = `<?xml version="1.0" encoding="ISO-8859-1" ?>
   </item>
 </channel></rss>`;
 
+const jobwebXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>F and B Manager at Fountain Palace Hotel &amp; Suites</title>
+    <link>https://jobwebuganda.com/jobs/f-b-manager-fountain-palace-hotel-suites/</link>
+    <pubDate>Fri, 04 Dec 2026 07:36:44 +0000</pubDate>
+    <description><![CDATA[<p>JOB VACANCY: FOOD AND BEVERAGE (F&amp;B) MANAGER Company: Fountain Palace Hotel &amp; Suites Location: Kampala, Uganda Employment Type: Full-Time Application Deadline: 10th December 2026 Job Purpose The Food and Beverage Manager will oversee all food and beverage operations.</p><p>The post <a href="https://jobwebuganda.com/jobs/f-b-manager-fountain-palace-hotel-suites/">F and B Manager</a> appeared first on <a href="https://jobwebuganda.com">Jobweb Uganda</a>.</p>]]></description>
+  </item>
+  <item>
+    <title>Driver at Example Logistics</title>
+    <link>https://jobwebuganda.com/jobs/driver-example/</link>
+    <pubDate>Thu, 03 Dec 2026 08:00:00 +0000</pubDate>
+    <description><![CDATA[<p>JOB VACANCY: DRIVER Organisation: Example Logistics Duty Station: Jinja, Uganda Closing Date: 20 December 2026 About Example Logistics We move goods safely.</p>]]></description>
+  </item>
+</channel></rss>`;
+
 test('company board links are parsed without trusting arbitrary hosts', () => {
   assert.deepEqual(parseBoardReference('https://boards.greenhouse.io/acme'), { provider: 'greenhouse', slug: 'acme' });
   assert.deepEqual(parseBoardReference('https://job-boards.greenhouse.io/acme/jobs/12'), { provider: 'greenhouse', slug: 'acme' });
@@ -67,7 +86,7 @@ test('company board links are parsed without trusting arbitrary hosts', () => {
 
 test('discovery settings drop unsupported feeds, boards and duplicates', () => {
   const settings = normaliseDiscoverySettings({
-    feeds: ['reliefweb', 'reliefweb', 'unknown', 'undp'],
+    feeds: ['reliefweb', 'reliefweb', 'unknown', 'undp', 'jobweb'],
     watchlists: [
       { provider: 'greenhouse', slug: 'acme', label: 'Acme' },
       { provider: 'greenhouse', slug: 'ACME', label: 'Duplicate' },
@@ -75,7 +94,7 @@ test('discovery settings drop unsupported feeds, boards and duplicates', () => {
       { provider: 'lever', slug: 'bad slug!' }
     ]
   });
-  assert.deepEqual(settings.feeds, ['reliefweb', 'undp']);
+  assert.deepEqual(settings.feeds, ['reliefweb', 'undp', 'jobweb']);
   assert.equal(settings.watchlists.length, 1);
   assert.equal(settings.watchlists[0].slug, 'acme');
 
@@ -115,6 +134,33 @@ test('UNDP filters to East Africa and reads the application deadline', () => {
   assert.equal(items[0].company, 'UNDP');
   assert.equal(items[0].deadline, '2026-12-22');
   assert.equal(items[0].eastAfrica, true);
+});
+
+test('Jobweb Uganda reads local facts from the job-only RSS feed', () => {
+  assert.equal(feedUrl('jobweb'), 'https://jobwebuganda.com/feed/?post_type=job_listing');
+  assert.ok(feedLimit('jobweb') >= 500_000);
+
+  const items = parseJobwebFeed(jobwebXml, { now: NOW });
+  assert.equal(items.length, 2);
+  const first = items[0];
+  assert.equal(first.title, 'F and B Manager at Fountain Palace Hotel & Suites');
+  assert.equal(first.company, 'Fountain Palace Hotel & Suites');
+  assert.equal(first.location, 'Kampala, Uganda');
+  assert.equal(first.deadline, '2026-12-10');
+  assert.equal(first.postedAt, '2026-12-04T07:36:44.000Z');
+  assert.equal(first.eastAfrica, true);
+  assert.equal(first.source, 'Jobweb Uganda');
+  assert.equal(first.sourceId, 'feed:jobweb');
+  assert.match(first.url, /^https:\/\/jobwebuganda\.com\/jobs\//);
+  assert.ok(first.description.includes('Food and Beverage Manager'));
+  assert.ok(!first.description.includes('Company:'));
+  assert.ok(!first.description.includes('appeared first'));
+
+  const second = items[1];
+  assert.equal(second.company, 'Example Logistics');
+  assert.equal(second.location, 'Jinja, Uganda');
+  assert.equal(second.deadline, '2026-12-20');
+  assert.ok(second.description.includes('We move goods safely.'));
 });
 
 test('Greenhouse, Lever, Ashby, Workable and SmartRecruiters normalise to one shape', () => {
@@ -246,6 +292,9 @@ test('the discovery endpoint returns partial results when one source fails', asy
     if (target.includes('reliefweb.int')) {
       return new Response(reliefWebXml, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
     }
+    if (target.includes('jobwebuganda.com')) {
+      return new Response(jobwebXml, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
     if (target.includes('greenhouse') && target.includes('/acme/')) {
       return new Response(JSON.stringify(board), { status: 200, headers: { 'content-type': 'application/json' } });
     }
@@ -285,6 +334,12 @@ test('the discovery endpoint returns partial results when one source fails', asy
     const failed = partial.body.sources.find(source => source.slug === 'unreachable');
     assert.equal(failed.status, 'error');
     assert.ok(failed.message);
+
+    const local = await invoke({ feeds: ['jobweb'], boards: [] });
+    assert.equal(local.status, 200);
+    assert.ok(local.body.items.length >= 2);
+    assert.ok(local.body.items.every(item => item.sourceId === 'feed:jobweb'));
+    assert.equal(local.body.sources[0].status, 'ok');
   } finally {
     globalThis.fetch = originalFetch;
     console.log = originalLog;

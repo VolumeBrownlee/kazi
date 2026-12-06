@@ -4,7 +4,7 @@
    ships, bump GUIDE_VERSION and add a release entry. The guide page, the
    Today path and What's New all read from this module. */
 
-export const GUIDE_VERSION = 2;
+export const GUIDE_VERSION = 3;
 
 export const GUIDE_RELEASES = [
   {
@@ -18,6 +18,12 @@ export const GUIDE_RELEASES = [
     date: '2026-12-04',
     title: 'Discover public roles',
     summary: 'Check public job feeds and company watchlists in one ranked list, then review a role before you capture it.'
+  },
+  {
+    version: 3,
+    date: '2026-12-06',
+    title: 'Uganda roles from Jobweb',
+    summary: 'Jobweb Uganda joins Discover. Existing workspaces can turn it on under Sources and watchlists.'
   }
 ];
 
@@ -115,21 +121,21 @@ export const GUIDE_TOPICS = [
   {
     id: 'discover',
     category: 'find',
-    version: 2,
+    version: 3,
     icon: 'search',
     title: 'Discover public roles',
-    summary: 'Check public job feeds and company watchlists in one ranked list. You still review and capture every role yourself.',
+    summary: 'Check public job feeds and company watchlists in one ranked list. Jobweb Uganda joins ReliefWeb and UNDP; you still review every role yourself.',
     steps: [
-      'Open Discover from the sidebar, or More on a phone. Choose the public feeds you want: ReliefWeb and UNDP start with East Africa.',
+      'Open Discover from the sidebar, or More on a phone. Choose the public feeds you want: Jobweb Uganda for local vacancies, plus ReliefWeb and UNDP for East Africa.',
       'Add a company watchlist by pasting a public board link from Greenhouse, Lever, Ashby, Workable or SmartRecruiters. Watchlists stay on this device.',
       'Press Check public sources. Kazi fetches only those sources, once, and shows which answered. Nothing refreshes in the background.',
       'Search, filter by source, or sort by best match, closing soon or newest. Closed deadlines are hidden.',
       'Press Review & capture on a role. Kazi fills the capture form from the public advert; check it before saving. It never applies for you.'
     ],
-    tip: 'BrighterMonday, Fuzu, LinkedIn and Indeed do not offer a public jobs API. Forward their alert emails to your private token inbox instead; Kazi does not scrape them.',
+    tip: 'Only sources that publish a public feed are added. BrighterMonday, Fuzu, LinkedIn and Indeed do not offer a public jobs API. Forward their alert emails to your private token inbox instead; Kazi does not scrape them.',
     route: '#/discover',
     routeLabel: 'Open Discover',
-    keywords: ['discover', 'public jobs', 'reliefweb', 'undp', 'watchlist', 'greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'alerts', 'search']
+    keywords: ['discover', 'public jobs', 'reliefweb', 'undp', 'jobweb', 'uganda', 'watchlist', 'greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'alerts', 'search']
   },
   {
     id: 'capture',

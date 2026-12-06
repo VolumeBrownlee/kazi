@@ -18,7 +18,7 @@ No account. No trackers. Your records stay in the browser on your device. The se
 
 - **Capture from anywhere.** Paste a WhatsApp message or a batch of job links, attach a screenshot or PDF, and Kazi pulls out the role, company, deadline, location, source and contact details. **Read links** fetches the public job pages in one pass, then you choose which jobs to add. Each job shows a local match reason from your CV and the advert keywords; duplicates already in the pipeline are flagged, not silently saved. On Android, Kazi can appear in the system share sheet.
 - **Email capture without OAuth.** Optional. Create a private token, run a short open-source Apps Script in your own Gmail, and label only the job alerts you want. Kazi pulls those labelled messages when you tap **Check email**, then parses their text and links. No mailbox password, no full-inbox access and no background scanning.
-- **Discover public roles.** Optional and manual. Check ReliefWeb and UNDP feeds, or add public company boards from Greenhouse, Lever, Ashby, Workable and SmartRecruiters. Watchlists stay on your device, East Africa and your skills rank first, duplicates and closed deadlines are dropped, and every role opens in the normal capture form for review. No scraping and no automatic applications.
+- **Discover public roles.** Optional and manual. Check ReliefWeb, UNDP and Jobweb Uganda feeds, or add public company boards from Greenhouse, Lever, Ashby, Workable and SmartRecruiters. Watchlists stay on your device, East Africa and your skills rank first, duplicates and closed deadlines are dropped, and every role opens in the normal capture form for review. No scraping and no automatic applications.
 - **One honest pipeline.** Every application moves through Captured → To apply → Applied → Interviewing → Offer, with a separate closed state for rejections. List and board views, source filters and search stay in sync. Archive a role and restore it from a drawer at the bottom of the pipeline.
 - **Deadlines that speak up.** Today shows what is overdue, due now and waiting on you. The calendar collects deadlines, interviews and follow-ups, and exports to ICS for Google Calendar or your phone.
 - **Replies, decoded.** Paste an email reply and Kazi classifies the intent (interview, rejection, offer, request for information, acknowledgement), extracts dates and suggests the next step. You log it in one tap.
@@ -111,13 +111,14 @@ If you only want the local app, the static site still works; **Read links** repo
 
 ### Public-role discovery
 
-`api/discover.js` checks only the fixed public sources the person selected: the ReliefWeb and UNDP RSS feeds, or public ATS boards on Greenhouse, Lever, Ashby, Workable and SmartRecruiters. The browser sends provider names and board slugs, never search text, CV data or local records.
+`api/discover.js` checks only the fixed public sources the person selected: the ReliefWeb, UNDP and Jobweb Uganda RSS feeds, or public ATS boards on Greenhouse, Lever, Ashby, Workable and SmartRecruiters. The browser sends provider names and board slugs, never search text, CV data or local records.
 
 - **Watchlists stay local.** They are part of the workspace state in `localStorage`. The server stores neither the watchlists nor the results.
 - **Manual only.** Nothing is fetched until **Check public sources** is pressed. Results are cached in `sessionStorage` for six hours in that tab.
 - **Bounded reads.** Each source has a timeout and a response-size cap. Ashby boards that return very large payloads fail cleanly with a "source too large" result instead of blocking the rest.
 - **Normalised and capped.** The function extracts title, company, location, work mode, salary, deadline, posted date, description and public URL. It caps descriptions, boards and item counts.
 - **Ranked locally.** East Africa, near deadlines, public postings, remote work and terms from the profile raise a role. Closed deadlines are hidden. Nothing is auto-saved: **Review & capture** opens the normal capture form.
+- **Vetted sources.** A feed is added only when it is published as RSS or an API, `robots.txt` allows the path, and the site's terms do not prohibit reuse. Jobweb Uganda's job-only feed meets those tests. Boards whose terms require permission or forbid automated reading stay out.
 - **No scraping.** BrighterMonday, Fuzu, LinkedIn and Indeed do not offer a public jobs API. Forward their alerts to the token inbox instead; `/api/discover` does not fetch those sites.
 
 ### Email capture
@@ -213,7 +214,7 @@ Restoring a backup replaces the current workspace after confirmation.
 - **Records:** `localStorage` key `kazi.state.v1`.
 - **Attachments:** IndexedDB database `kazi-files`, object store `files`.
 - **Android share hand-off:** IndexedDB database `kazi-shared`.
-- **Offline shell:** Cache Storage, currently `kazi-shell-v19`. API responses are never cached.
+- **Offline shell:** Cache Storage, currently `kazi-shell-v20`. API responses are never cached.
 - No network requests are made after the shell loads unless you choose an action that needs one. **Read links** sends the selected URLs to `/api/enrich`, which fetches the public pages and returns fields; **Read with AI**, **Suggest with AI** and **Generate an AI draft** send the selected text to `/api/ai`, which forwards it to the configured provider; **Check email** reads `/api/inbox`; **Check public sources** sends only the selected public feed names and board slugs to `/api/discover`. Nothing is sent in the background. There are no analytics, third-party fonts, CDNs or third-party browser scripts.
 - AI is off by default. The capture screen always offers a local read, and local CV summaries and cover drafts remain available if the AI endpoint is missing or fails. Link reading and email capture are optional too: the manual form and the local parser work without either.
 
@@ -288,7 +289,7 @@ When changing precached assets, bump `CACHE_NAME` in `sw.js`. The worker is netw
 
 Kazi is an MVP built around one person's job search, designed so it can be used by others. See [PLAN.md](PLAN.md) for the product plan, architecture notes and the road to sync, email integration and richer capture.
 
-Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks, local CV match reasons and editable results. Phase 1a adds the optional token inbox and Gmail bridge. Phase 2 adds manual public-role discovery from ReliefWeb, UNDP and public ATS boards, with local watchlists and forwarded alerts. Reply status, deadlines and follow-up reminders are already part of the tracker. Next:
+Phase 0 is in place: one-link and batch capture, public-page enrichment, duplicate checks, local CV match reasons and editable results. Phase 1a adds the optional token inbox and Gmail bridge. Phase 2 adds manual public-role discovery from ReliefWeb, UNDP, Jobweb Uganda and public ATS boards, with local watchlists and forwarded alerts. Reply status, deadlines and follow-up reminders are already part of the tracker. Next:
 
 - Phase 4: optional bring-your-own AI key, with a small free quota.
 - Outlook bridge or an optional forwarding alias.

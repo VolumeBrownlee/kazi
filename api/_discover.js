@@ -15,12 +15,14 @@ export const DISCOVERY_PER_BOARD = 30;
 
 const FEED_URLS = {
   reliefweb: 'https://reliefweb.int/jobs/rss.xml?search=country%3A(Kenya%20OR%20Uganda%20OR%20Tanzania%20OR%20Rwanda%20OR%20Burundi%20OR%20Ethiopia%20OR%20%22South%20Sudan%22%20OR%20Somalia)',
-  undp: 'https://jobs.undp.org/rss_feeds/rss.xml'
+  undp: 'https://jobs.undp.org/rss_feeds/rss.xml',
+  jobweb: 'https://jobwebuganda.com/feed/?post_type=job_listing'
 };
 
 const FEED_LIMITS = {
   reliefweb: 2_000_000,
-  undp: 2_000_000
+  undp: 2_000_000,
+  jobweb: 1_000_000
 };
 
 const BOARD_LIMITS = {
@@ -104,6 +106,52 @@ function withoutFeedMeta(text) {
 function lineValue(text, label) {
   const match = new RegExp(`${label}\\s*:\\s*([^\\n]+)`, 'i').exec(String(text || ''));
   return match ? cleanText(match[1]) : '';
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/* WP Job Manager feeds put the labelled facts on one line. Read a value up to
+   the next known label instead of to the end of the line. */
+function labelledValue(text, label, stops = []) {
+  const source = String(text || '');
+  const others = stops
+    .filter(stop => String(stop).toLowerCase() !== String(label).toLowerCase())
+    .map(escapeRegExp);
+  const stopPattern = others.length ? others.join('|') : '(?!)';
+  const re = new RegExp(
+    `(?:^|\\s)${escapeRegExp(label)}\\s*:\\s*([\\s\\S]*?)(?=\\s+(?:${stopPattern})\\b\\s*:|\\s+Job Purpose\\b|\\s+The post\\b|$)`,
+    'i'
+  );
+  const match = re.exec(source);
+  return match ? cleanText(match[1]) : '';
+}
+
+function companyFromTitle(title) {
+  const text = String(title || '');
+  const split = text.lastIndexOf(' at ');
+  return split > 0 ? cleanText(text.slice(split + 4)) : '';
+}
+
+const JOBWEB_FIELD_STOPS = [
+  'Company', 'Organisation', 'Organization', 'Employer', 'Location',
+  'Duty Station', 'Department', 'Employment Type', 'Job Category', 'Industry',
+  'Number of Vacancies', 'Reports To', 'Supervises', 'Experience Required',
+  'Minimum Education', 'Sector', 'Programme', 'Project', 'Regional Coverage',
+  'Reporting', 'Contract Type', 'Contract Length', 'Duration',
+  'Application Deadline', 'Deadline', 'Closing Date', 'Job Purpose',
+  'Job Summary', 'Job Description', 'Company Background', 'About',
+  'The Role', 'Responsibilities', 'Key Duties', 'The post'
+];
+
+function jobwebSummary(text) {
+  const source = String(text || '');
+  const marker = /\b(?:Job Purpose|Job Summary|Job Description|Company Background|About|The Role|Responsibilities|Key Duties)\b\s*/i.exec(source);
+  const body = (marker ? source.slice(marker.index + marker[0].length) : source)
+    .replace(/\s*The post\b[\s\S]*$/i, '')
+    .trim();
+  return capText(cleanText(body), 600);
 }
 
 function itemId(provider, slug, rawId, fallback) {
@@ -229,6 +277,54 @@ export function parseUndpFeed(xml, { now = new Date() } = {}) {
       deadline,
       postedAt: safeDate(xmlTag(block, 'pubDate')),
       description: withoutFeedMeta(description),
+      url,
+      eastAfrica: true
+    });
+  }
+  return items;
+}
+
+export function parseJobwebFeed(xml, { now = new Date() } = {}) {
+  const items = [];
+  for (const block of rssItems(xml)) {
+    const title = cleanText(xmlTag(block, 'title'));
+    const url = cleanUrl(xmlTag(block, 'link') || xmlTag(block, 'guid'));
+    if (!title || !url) continue;
+
+    const description = descriptionText(block);
+    const company = labelledValue(description, 'Company', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Organisation', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Organization', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Employer', JOBWEB_FIELD_STOPS)
+      || companyFromTitle(title)
+      || 'Jobweb Uganda';
+    const location = labelledValue(description, 'Location', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Duty Station', JOBWEB_FIELD_STOPS)
+      || 'Uganda';
+    const deadlineLine = labelledValue(description, 'Application Deadline', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Deadline', JOBWEB_FIELD_STOPS)
+      || labelledValue(description, 'Closing Date', JOBWEB_FIELD_STOPS);
+    const remote = remoteFrom(title, location, description);
+    const slug = url.match(/\/jobs\/([^/?#]+)/i)?.[1] || normaliseKey(`${title}|${url}`);
+
+    items.push({
+      ...sourceItemBase({
+        provider: 'jobweb',
+        slug: '',
+        kind: 'feed',
+        label: 'Jobweb Uganda',
+        sourceId: 'feed:jobweb'
+      }),
+      id: itemId('jobweb', 'feed', slug, normaliseKey(`${title}|${url}`)),
+      title,
+      company,
+      location,
+      workMode: remote ? 'Remote' : '',
+      remote,
+      salary: '',
+      deadline: dateFromText(deadlineLine ? `Application Deadline: ${deadlineLine}` : '', now),
+      postedAt: safeDate(xmlTag(block, 'pubDate')),
+      description: jobwebSummary(description),
       url,
       eastAfrica: true
     });
@@ -488,10 +584,12 @@ export async function fetchFeed(feedId, { now = new Date() } = {}) {
     maxBytes: feedLimit(feedId),
     accept: 'application/rss+xml, application/xml, text/xml'
   });
-  const items = feedId === 'reliefweb'
-    ? parseReliefWebFeed(xml, { now })
-    : parseUndpFeed(xml, { now });
-  return items;
+  const parser = feedId === 'reliefweb'
+    ? parseReliefWebFeed
+    : feedId === 'undp'
+      ? parseUndpFeed
+      : parseJobwebFeed;
+  return parser(xml, { now });
 }
 
 export async function fetchBoard({ provider, slug, label }, { now = new Date() } = {}) {

@@ -25,6 +25,12 @@ export const DISCOVERY_FEEDS = [
     label: 'UNDP',
     copy: 'United Nations Development Programme vacancies in East Africa.',
     url: 'https://jobs.undp.org'
+  },
+  {
+    id: 'jobweb',
+    label: 'Jobweb Uganda',
+    copy: 'Ugandan vacancies from Jobweb Uganda, refreshed only when you ask.',
+    url: 'https://jobwebuganda.com'
   }
 ];
 
