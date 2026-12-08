@@ -201,6 +201,48 @@ test('extracts roles written after need or at', () => {
   assert.equal(at.deadline, '2026-11-30');
 });
 
+test('reads a stand-alone title from a flier layout', () => {
+  const parsed = parseJobMessage(
+    [
+      'JOB VACANCY',
+      'Programme Officer',
+      'Savanna Health Initiative',
+      'Location: Kampala, Uganda',
+      'Employment Type: Full-Time',
+      'Application Deadline: 20th December 2026',
+      'Apply to: jobs@savannahealth.org'
+    ].join('\n'),
+    { refDate: REF }
+  );
+  assert.equal(parsed.role, 'Programme Officer');
+  assert.equal(parsed.company, 'Savanna Health Initiative');
+  assert.equal(parsed.location, 'Kampala, Uganda');
+  assert.equal(parsed.deadline, '2026-12-20');
+});
+
+test('keeps flier titles that start with a label-like word', () => {
+  assert.equal(
+    extractRole('JOB VACANCY\nApplication Support Officer\nAcme Ltd\nLocation: Kampala'),
+    'Application Support Officer'
+  );
+  assert.equal(
+    extractRole('JOB VACANCY\nEmail Marketing Manager\nAcme Ltd'),
+    'Email Marketing Manager'
+  );
+});
+
+test('does not take a reporting line as the flier title', () => {
+  assert.equal(extractRole('JOB VACANCY\nReports to: Programme Officer\nAcme Ltd'), null);
+});
+
+test('does not turn a sentence into a flier title', () => {
+  const parsed = parseJobMessage(
+    'JOB VACANCY\nOur Programme Officer will report to the Country Director.\nDeadline: 20 December 2026',
+    { refDate: REF }
+  );
+  assert.equal(parsed.role, null);
+});
+
 test('does not infer a company from an example email domain', () => {
   const parsed = parseJobMessage('Send your CV to jobs@example.com by 30 November 2026.', { refDate: REF });
   assert.equal(parsed.company, null);

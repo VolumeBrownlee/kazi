@@ -28,6 +28,7 @@ Existing trackers cover fragments. A general-purpose spreadsheet can hold anythi
 ### Capture
 - Paste text, a link or both.
 - Attach screenshots, PDFs and documents.
+- Read text from screenshots, photos and forwarded fliers on the device; the image is never uploaded.
 - Parse role, company, location, deadline, source, contact email/phone and notes.
 - Android share target (multipart POST) stores the payload and opens Kazi's capture flow.
 - Optional Gmail bridge: label job alerts, run a short Apps Script in your own account, and pull only those messages on demand.
@@ -79,8 +80,10 @@ index.html ── styles.css
             ├── js/cv.js     CV/cover model, rendering, tailoring
             ├── js/parse.js  job/reply/date parsing (pure functions)
             ├── js/inbox.js  token-inbox client
+            ├── js/ocr.js    on-device image reader (worker client)
             └── js/utils.js  dates, CSV, ICS, files, clipboard
      sw.js  offline cache, share-target POST, notification clicks
+     vendor/paddleocr/  vendored OCR worker, WASM runtime and models
 
 Optional serverless helpers:
      api/enrich.js  stateless link reader
@@ -103,13 +106,13 @@ Single versioned object in `localStorage` under `kazi.state.v1`:
 IndexedDB `kazi-files` holds attachment blobs by id. JSON backups serialise them to data URLs. `kazi-shared` holds the most recent Android share payload until the app consumes it.
 
 ### Offline
-The worker precaches the shell and uses network-first for same-origin GETs, falling back to cache on network failure, non-OK responses or offline navigation. API responses, including the private inbox, are never cached. `CACHE_NAME` must be bumped when precached assets change. Share-target POSTs are handled in the worker and redirected to the app.
+The worker precaches the shell and uses network-first for same-origin GETs, falling back to cache on network failure, non-OK responses or offline navigation. The OCR runtime is large, so it is cached on first use in its own cache (`OCR_CACHE`) and served cache-first from `vendor/paddleocr/` afterwards; app-shell updates do not evict it, and `OCR_CACHE` is bumped with the runtime folder. API responses, including the private inbox, are never cached. `CACHE_NAME` must be bumped when precached assets change. Share-target POSTs are handled in the worker and redirected to the app.
 
 ### Parsing
 `parse.js` is pure and covered by tests. It avoids network services and language models, which keeps the app offline and private. Parsing is heuristic and always editable.
 
 ### Privacy
-No third-party scripts, fonts, analytics or external requests. The token inbox stores only labelled emails, keyed by a hash of the token, for at most 14 days; it is not a general mailbox. Discovery fetches only selected, fixed public sources when the person presses the button; watchlists and results stay in the browser. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
+No third-party scripts, fonts, analytics or external requests. The token inbox stores only labelled emails, keyed by a hash of the token, for at most 14 days; it is not a general mailbox. Discovery fetches only selected, fixed public sources when the person presses the button; watchlists and results stay in the browser. Screenshot reading downloads a same-origin OCR runtime once and then runs in a Web Worker; images are never uploaded. Backups are unencrypted, so the user is told to treat them as sensitive. Clearing site data is destructive; the UI makes that explicit.
 
 ## 5. Roadmap
 
@@ -121,7 +124,7 @@ No third-party scripts, fonts, analytics or external requests. The token inbox s
 - QA: parser tests, onboarding demo, pipeline, job detail, replies, CV/cover editing, calendar, imports, backup/restore, reset, offline reload, notifications fallback, archive/restore, delete, 320–390 px layouts, Lighthouse 100 accessibility.
 
 ### 0.2 — Reduce friction
-- **Screenshot text extraction.** On-device OCR or a user-triggered extraction flow, with a clear privacy note. No upload.
+- **Screenshot text extraction — delivered.** On-device PaddleOCR reads screenshots and forwarded fliers in a Web Worker, fills the normal capture message and runs the local parser. The vendored runtime downloads once and is cached for offline use; images never leave the device. PDFs remain evidence-only for now.
 - **Better share handling.** Multiple shares batched into a review queue; PDFs parsed for text where possible.
 - **Reply inbox.** A paste queue so several replies can be processed without opening each job first.
 - **Smart follow-up suggestions.** Use response times and status age to propose a specific next action.
@@ -166,7 +169,7 @@ Email capture is opt-in and clearly separated from the local-only core. The toke
 | Risk | Mitigation |
 | --- | --- |
 | Browser storage eviction or accidental clearing | Visible backup control, storage meter, install prompt, restore path. |
-| Capture is still too manual | Share target, parser improvements, batch queue, OCR. |
+| Capture is still too manual | Share target, parser improvements, batch queue, on-device image reading; PDF text extraction is next. |
 | Heuristic parsing misfires | Always show an editable form; never save silently without review. |
 | Notification permission denied or unreliable | Daily reminder is optional; Today and calendar remain the source of truth. |
 | Data trapped on one device | JSON backup/restore now; encrypted sync later. |

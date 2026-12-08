@@ -732,6 +732,8 @@ img { max-width: 100%; }
 }
 .form-note .icon { width: 13px; height: 13px; }
 .form-note--green .icon { color: var(--ink); }
+#capture-ocr-status.is-green { color: #4c6549; }
+#capture-ocr-status.is-warn { color: #7b590f; }
 
 /* Overlays */
 

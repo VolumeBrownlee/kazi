@@ -1,7 +1,10 @@
 /* Kazi service worker — offline shell, app icons and Android share target.
    Everything stays on the device; this worker never calls an external API. */
 
-const CACHE_NAME = 'kazi-shell-v20';
+const CACHE_NAME = 'kazi-shell-v21';
+/* Keep the large OCR runtime across app-shell updates. Bump this name whenever
+   js/ocr.js points at a new vendor/paddleocr version folder. */
+const OCR_CACHE = 'kazi-ocr-v1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -22,6 +25,7 @@ const APP_SHELL = [
   './js/enrich.js',
   './js/inbox.js',
   './js/ai.js',
+  './js/ocr.js',
   './icons/favicon-64.png',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -41,7 +45,10 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
+      .then(keys => {
+        const keep = new Set([CACHE_NAME, OCR_CACHE]);
+        return Promise.all(keys.filter(key => !keep.has(key)).map(key => caches.delete(key)));
+      })
       .then(() => self.clients.claim())
   );
 });
@@ -70,6 +77,13 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  // The OCR runtime is large and versioned. Keep it after the first read so
+  // later screenshots work offline without downloading it again.
+  if (url.pathname.includes('/vendor/paddleocr/')) {
+    event.respondWith(cacheFirst(request));
+    return;
+  }
+
   event.respondWith(networkFirst(request));
 });
 
@@ -86,6 +100,17 @@ async function handleNavigation(request) {
     /* Offline: serve the shell from cache below. */
   }
   return (await caches.match(request)) || (await cache.match('./index.html')) || response || Response.error();
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(OCR_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  // Skip the HTTP cache so the 41 MB runtime is stored once, in Cache Storage,
+  // and keeps working offline until this cache or the site data is cleared.
+  const response = await fetch(request, { cache: 'no-store' });
+  if (response.ok) await cache.put(request, response.clone());
+  return response;
 }
 
 async function networkFirst(request) {

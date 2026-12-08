@@ -961,6 +961,33 @@ export function extractRole(text) {
       if (value && !ROLE_STOP_WORDS.includes(value.toLowerCase()) && (words >= 2 || ROLE_TITLE_WORDS.test(value))) return value;
     }
   }
+  return roleFromHeadingLine(text);
+}
+
+/* Fliers and posters often put the title on its own line without a label:
+   "JOB VACANCY" / "Programme Officer" / "Savanna Health Initiative". */
+function roleFromHeadingLine(text) {
+  const skipLabel = /^(?:location|salary|pay|deadline|closing date|application|apply|contact|email|phone|employment|job type|work type|about|description|responsibilities|requirements|qualifications|benefits|duration|start date|reporting)\s*[:\-–]/i;
+  const sentenceWord = /\b(?:we|you|your|our|are|is|be|will|must|should|can|have|has|looking|seeking|hiring|recruiting|apply|send|submit|contact)\b/i;
+  const dateLike = /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+  const lines = String(text || '').split(/\n+/).map(cleanLine).filter(Boolean).slice(0, 12);
+
+  for (const line of lines) {
+    if (line.length < 3 || line.length > 80) continue;
+    if (line.includes(':')) continue;
+    if (/^(?:reports?|reporting)\s+to\b/i.test(line)) continue;
+    if (skipLabel.test(line)) continue;
+    if (/[@]|https?:|www\./i.test(line)) continue;
+    if (dateLike.test(line)) continue;
+    if (/\b(?:deadline|closing date|full[- ]?time|part[- ]?time)\b/i.test(line)) continue;
+    if (sentenceWord.test(line)) continue;
+    if (!ROLE_TITLE_WORDS.test(line)) continue;
+    const words = line.split(/\s+/);
+    if (words.length > 8 || /[.!?]$/.test(line)) continue;
+    if (ROLE_STOP_WORDS.includes(line.toLowerCase())) continue;
+    const cleaned = cleanRole(line);
+    if (cleaned && cleaned.split(/\s+/).length <= 8 && ROLE_TITLE_WORDS.test(cleaned)) return cleaned;
+  }
   return null;
 }
 
@@ -971,6 +998,7 @@ function cleanRole(value) {
     .replace(/\s+(?:at|with)\s+.+$/i, '')
     .replace(/\s+(?:to join|who will|to lead|responsible for|to support|to work)\b.*$/i, '')
     .replace(/\s*\((?:remote|hybrid|on[- ]?site|full[- ]?time|part[- ]?time)\)\s*/i, ' ')
+    .replace(/\s+-\s+.*$/, '')
     .replace(/\s*[–—|]\s*.*$/, '')
     .replace(/\s+/g, ' ')
     .trim();

@@ -26,6 +26,7 @@ import {
   emailTextForCapture, unseenInboxItems, mergeSeenIds
 } from './inbox.js';
 import { aiAvailable, aiParseJob, aiSummary, aiCover } from './ai.js';
+import { readImages } from './ocr.js';
 import {
   GUIDE_VERSION, GUIDE_TOPICS, GUIDE_RELEASES,
   guideTopic, guideTopicsByCategory, guideSearchText, guideTopicIsNew,
@@ -3683,11 +3684,16 @@ function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = tr
             <input type="file" id="capture-file" accept="image/*,.pdf" multiple>
             ${icon('upload')}
             <strong>Add a screenshot or PDF</strong>
-            <span>It is saved as evidence with the application. Fill in the role and company below — screenshots are not read automatically.</span>
+            <span>Kazi can read a job flier or screenshot on this device. PDFs are saved as evidence but are not read yet.</span>
           </label>
           <div id="capture-file-status" style="margin-top:9px">
             ${sharedNames ? `<div class="attached-file">${icon('paperclip')}<span>${esc(sharedNames)}</span></div>` : ''}
           </div>
+          <div class="data-actions" style="padding-top:10px">
+            <button class="btn btn-primary btn-sm" id="capture-ocr-button" type="button" data-action="read-capture-image">${icon('search')} Read text from image</button>
+            <span class="tiny muted">Runs on this device. First use downloads the reader once; the image is never uploaded.</span>
+          </div>
+          <p class="tiny muted" id="capture-ocr-status" aria-live="polite" style="margin-top:8px"></p>
         </div>
 
         <div data-capture-panel="manual" ${tab === 'manual' ? '' : 'hidden'}>
@@ -3709,6 +3715,7 @@ function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = tr
 
   ui.captureBatch = [];
   syncCaptureLinks();
+  renderCaptureAttachments();
 
   if (prefill) {
     document.getElementById('capture-role')?.focus({ preventScroll: true });
@@ -3730,7 +3737,13 @@ function parsePreviewHTML(result, mode = 'local') {
   if (result.salary) detected.push(['Salary', result.salary]);
   if (result.source) detected.push(['Source', result.source]);
   if (result.applicationEmail) detected.push(['Email', result.applicationEmail]);
-  const label = mode === 'ai' ? 'Message read with AI' : mode === 'link' ? 'Link read' : 'Message read';
+  const label = mode === 'ai'
+    ? 'Message read with AI'
+    : mode === 'link'
+      ? 'Link read'
+      : mode === 'ocr'
+        ? 'Text read from image'
+        : 'Message read';
   const warnings = Array.isArray(result.warnings) ? result.warnings : [];
   return `
     <div class="parse-preview">
@@ -3794,7 +3807,7 @@ function applyCaptureResult(result, mode = 'local') {
   });
 }
 
-async function runCaptureParse({ useAI = false } = {}) {
+async function runCaptureParse({ useAI = false, mode: requestedMode = null } = {}) {
   const textarea = document.getElementById('capture-text');
   if (!textarea) return;
   const text = textarea.value.trim();
@@ -3804,7 +3817,7 @@ async function runCaptureParse({ useAI = false } = {}) {
     return;
   }
   let result = parseJobMessage(text);
-  let mode = 'local';
+  let mode = requestedMode || 'local';
   if (useAI) {
     try {
       const ai = await aiParseJob(text);
@@ -4936,6 +4949,9 @@ async function handleAction(action, element) {
     case 'parse-capture':
       runCaptureParse();
       return;
+    case 'read-capture-image':
+      await readCaptureImage(element);
+      return;
     case 'parse-capture-ai':
       await withBusy(element, 'Reading…', () => runCaptureParse({ useAI: true }));
       return;
@@ -5553,6 +5569,87 @@ function renderCaptureAttachments() {
   status.innerHTML = files.length
     ? files.map(file => `<div class="attached-file">${icon('paperclip')}<span>${esc(file.name)} · ${esc(formatBytes(file.size))}</span></div>`).join('')
     : '<p class="tiny muted">No files attached yet.</p>';
+}
+
+const OCR_DOWNLOAD_KEY = 'kazi.ocr.downloaded';
+
+function ocrReadyOnDevice() {
+  try {
+    return localStorage.getItem(OCR_DOWNLOAD_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markOcrReady() {
+  try {
+    localStorage.setItem(OCR_DOWNLOAD_KEY, '1');
+  } catch { /* storage can be unavailable */ }
+}
+
+function captureOcrStatus(message, tone = '') {
+  const status = document.getElementById('capture-ocr-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('is-warn', tone === 'warn');
+  status.classList.toggle('is-green', tone === 'green');
+}
+
+function ocrProgress(event) {
+  if (!event) return;
+  if (event.stage === 'loading') {
+    captureOcrStatus('Loading the on-device reader… First use downloads about 40 MB once; later reads are offline.');
+    return;
+  }
+  if (event.stage === 'ready') {
+    markOcrReady();
+    captureOcrStatus('Reader ready. Reading the image…');
+    return;
+  }
+  if (event.stage === 'reading') {
+    captureOcrStatus(`Reading image ${event.index} of ${event.total}…`);
+  }
+}
+
+async function readCaptureImage(element) {
+  const allImages = captureFileList().filter(file => file.type.startsWith('image/'));
+  if (!allImages.length) {
+    toast('Add a screenshot or photo first. PDFs are saved but not read yet.', 'error');
+    return;
+  }
+  const images = allImages.slice(0, 4);
+  if (allImages.length > images.length) toast('Reading the first four images.');
+  if (!ocrReadyOnDevice()) {
+    const proceed = window.confirm(
+      'Read the image on this device?\n\nThe first use downloads the offline OCR reader once (about 40 MB). Your image is never uploaded. Use Wi-Fi if you can.'
+    );
+    if (!proceed) return;
+  }
+
+  await withBusy(element, 'Reading…', async () => {
+    captureOcrStatus('Preparing the image…');
+    try {
+      const result = await readImages(images, { onProgress: ocrProgress });
+      markOcrReady();
+      const textarea = document.getElementById('capture-text');
+      if (!textarea) return;
+      const existing = textarea.value.trim();
+      textarea.value = existing ? `${existing}\n\n${result.text}` : result.text;
+      await runCaptureParse({ mode: 'ocr' });
+      const read = images.length - result.failures.length;
+      const label = images.length === 1
+        ? 'the image'
+        : result.failures.length
+          ? `${read} of ${images.length} images`
+          : `${images.length} images`;
+      captureOcrStatus(`Text read from ${label}. Check the fields before saving.`, 'green');
+      toast('Text read. Check the details before saving.');
+    } catch (error) {
+      console.warn('Screenshot text reading failed.', error);
+      captureOcrStatus('That image could not be read. You can still type the details below.', 'warn');
+      toast(error.message || 'That image could not be read.', 'error');
+    }
+  });
 }
 
 async function submitCapture(form) {
