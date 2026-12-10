@@ -4,7 +4,7 @@
    ships, bump GUIDE_VERSION and add a release entry. The guide page, the
    Today path and What's New all read from this module. */
 
-export const GUIDE_VERSION = 4;
+export const GUIDE_VERSION = 5;
 
 export const GUIDE_RELEASES = [
   {
@@ -30,6 +30,12 @@ export const GUIDE_RELEASES = [
     date: '2026-12-08',
     title: 'Read job fliers',
     summary: 'Screenshots and forwarded fliers can now be read on your device, then checked and captured like any other message.'
+  },
+  {
+    version: 5,
+    date: '2026-12-11',
+    title: 'Read job PDFs',
+    summary: 'A PDF advert with selectable text can now be read on your device, then checked and captured like any other message.'
   }
 ];
 
@@ -146,22 +152,23 @@ export const GUIDE_TOPICS = [
   {
     id: 'capture',
     category: 'capture',
-    version: 2,
+    version: 3,
     icon: 'plus',
     title: 'Capture a job from anywhere',
     summary: 'Start with the + button, the Capture shortcut or your phone share sheet. Paste first; Kazi asks you to confirm the rest.',
     steps: [
       'Paste a WhatsApp forward, email or job link. Press Read this message to pull out role, company, deadline, pay, location and contact details.',
       'If the message has links, press Read links. Review each card, choose the jobs you want and press Add selected. Duplicates are marked.',
-      'Add a screenshot or photo under Screenshot, then press Read text from image. Kazi reads it on this device and fills the message for you to check. The first use downloads the reader once; the image is never uploaded. PDFs are stored as evidence but are not read yet.',
+      'Add a screenshot or photo under Screenshot, then press Read text from image. Kazi reads it on this device and fills the message for you to check. The first use downloads the reader once; the image is never uploaded.',
+      'Add a PDF advert and press Read text from PDF. Kazi reads the selectable text on this device and fills the same message. Scanned PDFs have no text layer; keep those as evidence or read a screenshot of each page.',
       'Use Manual when you already know the details. Only role and company are required.',
       'Check every field, add a deadline or next step, then save.'
     ],
-    tip: 'Read this message and Read text from image are local and send nothing. Read with AI is optional and sends only the pasted text.',
+    tip: 'Read this message, Read text from image and Read text from PDF are local and send nothing. Read with AI is optional and sends only the pasted text.',
     route: '',
     action: 'capture',
     routeLabel: 'Capture a job',
-    keywords: ['capture', 'add job', 'paste', 'whatsapp', 'email', 'link', 'screenshot', 'photo', 'flier', 'poster', 'ocr', 'image text', 'pdf', 'parse', 'duplicate']
+    keywords: ['capture', 'add job', 'paste', 'whatsapp', 'email', 'link', 'screenshot', 'photo', 'flier', 'poster', 'ocr', 'image text', 'pdf', 'pdf text', 'document', 'parse', 'duplicate']
   },
   {
     id: 'pipeline',
@@ -506,7 +513,7 @@ export function guideChecklist(state = {}) {
     {
       id: 'capture',
       title: 'Capture your first job',
-      copy: 'Paste a forward, a link or read a screenshot.',
+      copy: 'Paste a forward, a link, a screenshot or a PDF.',
       done: hasCapture,
       href: '#/jobs',
       action: 'capture',

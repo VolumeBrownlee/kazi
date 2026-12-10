@@ -17,7 +17,7 @@ For anything larger than a small fix, open an issue first so we can agree on the
 Kazi is built around a few promises. A change should keep them:
 
 1. **Local-first.** Records stay in `localStorage`; attachments stay in IndexedDB. There is no account. The optional token inbox holds only forwarded, labelled emails for 14 days and is not a workspace database.
-2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page. Email is pulled only when the person presses **Check email**, and only labelled messages reach the server. Discovery runs only when the person presses **Check public sources**, fetches only fixed public sources, and keeps watchlists in the browser. A new discovery source must be a published RSS feed or API, allow the path in `robots.txt`, and not prohibit reuse in its terms; otherwise use the forwarded-alert path, not a scraper. Screenshot reading happens only after the person presses **Read text from image**, uses the vendored same-origin runtime and never uploads the image.
+2. **Private by default.** No analytics, trackers, third-party fonts, CDNs or background network calls. AI stays opt-in and off by default. Link reading happens only after the person presses **Read links**, sends only the selected URLs, and never stores the page. Email is pulled only when the person presses **Check email**, and only labelled messages reach the server. Discovery runs only when the person presses **Check public sources**, fetches only fixed public sources, and keeps watchlists in the browser. A new discovery source must be a published RSS feed or API, allow the path in `robots.txt`, and not prohibit reuse in its terms; otherwise use the forwarded-alert path, not a scraper. Screenshot reading happens only after the person presses **Read text from image**, and PDF reading only after **Read text from PDF**. Both use vendored same-origin runtimes and never upload the file.
 3. **No key in the browser.** AI calls go through `api/ai.js`; keys live in server environment variables.
 4. **Works offline.** The shell is precached by `sw.js`; new runtime assets need a cache version bump.
 5. **Phone first.** Test at 390px wide before desktop.
@@ -61,7 +61,9 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `js/inbox.js` | Token-inbox client, token creation and email text |
 | `js/ai.js` | Opt-in AI client |
 | `js/ocr.js` | On-device screenshot reader and line assembly |
+| `js/pdf.js` | On-device PDF text reader and line assembly |
 | `vendor/paddleocr/` | Vendored OCR worker, WASM runtime, models and licences |
+| `vendor/pdfjs/` | Vendored PDF text reader, CMaps, standard fonts and licences |
 | `api/ai.js` | Server-side AI proxy |
 | `api/enrich.js` | Stateless link reader |
 | `api/inbox.js` | Token inbox endpoint and rate limits |
@@ -81,6 +83,7 @@ for file in js/*.js api/*.js sw.js; do node --check "$file"; done
 | `tests/guide.test.mjs` | Guide coverage, search and checklist tests |
 | `tests/discover.test.mjs` | Source parsing, dedupe, ranking and endpoint tests |
 | `tests/ocr.test.mjs` | Screenshot line assembly tests |
+| `tests/pdf.test.mjs` | PDF line assembly tests |
 | `tests/fixtures/enrich/` | Saved job pages used by the extraction tests |
 
 The README has the full project map and the data/privacy model.

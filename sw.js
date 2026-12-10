@@ -1,10 +1,11 @@
 /* Kazi service worker — offline shell, app icons and Android share target.
    Everything stays on the device; this worker never calls an external API. */
 
-const CACHE_NAME = 'kazi-shell-v21';
-/* Keep the large OCR runtime across app-shell updates. Bump this name whenever
-   js/ocr.js points at a new vendor/paddleocr version folder. */
+const CACHE_NAME = 'kazi-shell-v22';
+/* Keep the large readers across app-shell updates. Bump each name whenever
+   js/ocr.js or js/pdf.js points at a new vendor version folder. */
 const OCR_CACHE = 'kazi-ocr-v1';
+const PDF_CACHE = 'kazi-pdf-v1';
 const APP_SHELL = [
   './',
   './index.html',
@@ -26,6 +27,7 @@ const APP_SHELL = [
   './js/inbox.js',
   './js/ai.js',
   './js/ocr.js',
+  './js/pdf.js',
   './icons/favicon-64.png',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -46,7 +48,7 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
       .then(keys => {
-        const keep = new Set([CACHE_NAME, OCR_CACHE]);
+        const keep = new Set([CACHE_NAME, OCR_CACHE, PDF_CACHE]);
         return Promise.all(keys.filter(key => !keep.has(key)).map(key => caches.delete(key)));
       })
       .then(() => self.clients.claim())
@@ -77,10 +79,15 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // The OCR runtime is large and versioned. Keep it after the first read so
-  // later screenshots work offline without downloading it again.
+  // The reader runtimes are large and versioned. Keep them after the first
+  // read so later files work offline without downloading them again.
   if (url.pathname.includes('/vendor/paddleocr/')) {
-    event.respondWith(cacheFirst(request));
+    event.respondWith(cacheFirst(request, OCR_CACHE));
+    return;
+  }
+
+  if (url.pathname.includes('/vendor/pdfjs/')) {
+    event.respondWith(cacheFirst(request, PDF_CACHE));
     return;
   }
 
@@ -102,12 +109,12 @@ async function handleNavigation(request) {
   return (await caches.match(request)) || (await cache.match('./index.html')) || response || Response.error();
 }
 
-async function cacheFirst(request) {
-  const cache = await caches.open(OCR_CACHE);
+async function cacheFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   if (cached) return cached;
-  // Skip the HTTP cache so the 41 MB runtime is stored once, in Cache Storage,
-  // and keeps working offline until this cache or the site data is cleared.
+  // Skip the HTTP cache so each runtime is stored once, in Cache Storage,
+  // and keeps working offline until its cache or the site data is cleared.
   const response = await fetch(request, { cache: 'no-store' });
   if (response.ok) await cache.put(request, response.clone());
   return response;

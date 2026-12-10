@@ -27,6 +27,7 @@ import {
 } from './inbox.js';
 import { aiAvailable, aiParseJob, aiSummary, aiCover } from './ai.js';
 import { readImages } from './ocr.js';
+import { readPdfs } from './pdf.js';
 import {
   GUIDE_VERSION, GUIDE_TOPICS, GUIDE_RELEASES,
   guideTopic, guideTopicsByCategory, guideSearchText, guideTopicIsNew,
@@ -3684,16 +3685,18 @@ function openCaptureModal({ tab = 'paste', text = '', files = [], autoParse = tr
             <input type="file" id="capture-file" accept="image/*,.pdf" multiple>
             ${icon('upload')}
             <strong>Add a screenshot or PDF</strong>
-            <span>Kazi can read a job flier or screenshot on this device. PDFs are saved as evidence but are not read yet.</span>
+            <span>Kazi can read a job flier or screenshot on this device. A PDF with selectable text can be read too; scans stay as evidence.</span>
           </label>
           <div id="capture-file-status" style="margin-top:9px">
             ${sharedNames ? `<div class="attached-file">${icon('paperclip')}<span>${esc(sharedNames)}</span></div>` : ''}
           </div>
           <div class="data-actions" style="padding-top:10px">
             <button class="btn btn-primary btn-sm" id="capture-ocr-button" type="button" data-action="read-capture-image">${icon('search')} Read text from image</button>
-            <span class="tiny muted">Runs on this device. First use downloads the reader once; the image is never uploaded.</span>
+            <button class="btn btn-outline btn-sm" id="capture-pdf-button" type="button" data-action="read-capture-pdf">${icon('file')} Read text from PDF</button>
+            <span class="tiny muted">Runs on this device. First use downloads each reader once; the file is never uploaded.</span>
           </div>
           <p class="tiny muted" id="capture-ocr-status" aria-live="polite" style="margin-top:8px"></p>
+          <p class="tiny muted" id="capture-pdf-status" aria-live="polite" style="margin-top:8px"></p>
         </div>
 
         <div data-capture-panel="manual" ${tab === 'manual' ? '' : 'hidden'}>
@@ -3743,7 +3746,9 @@ function parsePreviewHTML(result, mode = 'local') {
       ? 'Link read'
       : mode === 'ocr'
         ? 'Text read from image'
-        : 'Message read';
+        : mode === 'pdf'
+          ? 'Text read from PDF'
+          : 'Message read';
   const warnings = Array.isArray(result.warnings) ? result.warnings : [];
   return `
     <div class="parse-preview">
@@ -4952,6 +4957,9 @@ async function handleAction(action, element) {
     case 'read-capture-image':
       await readCaptureImage(element);
       return;
+    case 'read-capture-pdf':
+      await readCapturePdf(element);
+      return;
     case 'parse-capture-ai':
       await withBusy(element, 'Reading…', () => runCaptureParse({ useAI: true }));
       return;
@@ -5614,7 +5622,7 @@ function ocrProgress(event) {
 async function readCaptureImage(element) {
   const allImages = captureFileList().filter(file => file.type.startsWith('image/'));
   if (!allImages.length) {
-    toast('Add a screenshot or photo first. PDFs are saved but not read yet.', 'error');
+    toast('Add a screenshot or photo first.', 'error');
     return;
   }
   const images = allImages.slice(0, 4);
@@ -5648,6 +5656,60 @@ async function readCaptureImage(element) {
       console.warn('Screenshot text reading failed.', error);
       captureOcrStatus('That image could not be read. You can still type the details below.', 'warn');
       toast(error.message || 'That image could not be read.', 'error');
+    }
+  });
+}
+
+function capturePdfStatus(message, tone = '') {
+  const status = document.getElementById('capture-pdf-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('is-warn', tone === 'warn');
+  status.classList.toggle('is-green', tone === 'green');
+}
+
+function pdfProgress(event) {
+  if (!event) return;
+  if (event.stage === 'loading') {
+    capturePdfStatus('Loading the PDF reader… First use downloads about 2 MB once; later reads are offline.');
+    return;
+  }
+  if (event.stage === 'reading') {
+    capturePdfStatus(`Reading PDF ${event.index} of ${event.total} · page ${event.page} of ${event.pages}…`);
+  }
+}
+
+async function readCapturePdf(element) {
+  const pdfs = captureFileList().filter(file => file.type === 'application/pdf');
+  if (!pdfs.length) {
+    toast('Add a PDF first.', 'error');
+    return;
+  }
+  const selected = pdfs.slice(0, 3);
+  if (pdfs.length > selected.length) toast('Reading the first three PDFs.');
+
+  await withBusy(element, 'Reading…', async () => {
+    capturePdfStatus('Opening the PDF…');
+    try {
+      const result = await readPdfs(selected, { onProgress: pdfProgress });
+      const textarea = document.getElementById('capture-text');
+      if (!textarea) return;
+      const existing = textarea.value.trim();
+      textarea.value = existing ? `${existing}\n\n${result.text}` : result.text;
+      await runCaptureParse({ mode: 'pdf' });
+      const notes = [];
+      if (result.empty.length) notes.push(`${pl(result.empty.length, 'PDF')} had no selectable text`);
+      if (result.failures.length) notes.push(`${pl(result.failures.length, 'PDF')} could not be read`);
+      const read = Math.max(0, selected.length - result.empty.length - result.failures.length);
+      const label = read === selected.length ? pl(selected.length, 'PDF') : `${read} of ${pl(selected.length, 'PDF')}`;
+      const suffix = notes.length ? ` ${notes.join('; ')}.` : '';
+      capturePdfStatus(`Text read from ${label}. Check the fields before saving.${suffix}`, notes.length ? 'warn' : 'green');
+      toast('Text read. Check the details before saving.');
+      if (result.truncated) toast('The PDF is long, so Kazi read the first part.');
+    } catch (error) {
+      console.warn('PDF text reading failed.', error);
+      capturePdfStatus(error.message || 'That PDF could not be read. You can still type the details below.', 'warn');
+      toast(error.message || 'That PDF could not be read.', 'error');
     }
   });
 }
